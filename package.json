@@ -1,0 +1,30 @@
+{
+  "name": "chainproof",
+  "version": "1.0.0",
+  "private": true,
+  "description": "基于区块链时间戳的作业与科研成果优先权存证平台",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "demo": "node scripts/start-demo.js",
+    "chain": "hardhat node",
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "deploy:local": "hardhat run scripts/deploy.js --network localhost",
+    "seed:local": "hardhat run scripts/seed.js --network localhost"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "^5.1.0",
+    "ethers": "^6.13.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "hardhat": "^2.22.17",
+    "solc": "^0.8.24",
+    "vite": "^5.4.11"
+  }
+}

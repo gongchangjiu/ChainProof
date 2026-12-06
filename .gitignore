@@ -1,0 +1,32 @@
+# 依赖与构建产物
+node_modules/
+.deps/
+dist/
+artifacts/
+cache/
+coverage/
+*.log
+
+# 本地配置与运行数据，不要提交
+.env
+.env.*
+!.env.example
+backend/data/
+*.db
+*.db-wal
+*.db-shm
+
+# IDE 与系统文件
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# 工具缓存与个人参考资料
+.screenshots/
+.trae-html-share-packages/
+docs/reference/
+
+# 说明：src/deployment.json 由部署脚本生成，但前端构建与后端链连接都依赖它，
+# 因此保留在版本库中；重新部署后应提交更新后的地址与 ABI。

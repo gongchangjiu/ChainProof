@@ -1,0 +1,1958 @@
+openapi: 3.0.3
+info:
+  title: 链证 ChainProof API
+  version: 1.13.0
+  description: |
+    作业与科研成果可信时间戳存证系统的链下服务 API。
+
+    - 链上合约是最终事实来源；本服务只负责钱包登录/JWT、链上事件索引、文件、批次清单、报表与审计。
+    - 除 `/health`、`/verify/*`、`/openapi.yaml` 外，接口均需 `Authorization: Bearer <JWT>`。
+    - 统一响应信封为 `{ "code": 0, "message": "ok", "data": ... }`，`code=0` 表示成功。
+    - 例外：`GET /batches/{id}/manifest` 直接返回清单 JSON；`GET /files/{id}` 与 `GET /reports/export` 返回二进制/CSV。
+  license:
+    name: 课程作业演示（非生产许可）
+servers:
+  - url: http://127.0.0.1:8080/api/v1
+    description: 本地演示（Go 后端 + Hardhat 31337）
+tags:
+  - name: 系统
+    description: 健康检查与文档
+  - name: 认证
+    description: 钱包 nonce、签名登录、JWT 刷新
+  - name: 用户
+    description: 用户资料、角色、钱包绑定、学生名单
+  - name: 课程
+    description: 课程 CRUD
+  - name: 作业
+    description: 作业元数据与提交查询
+  - name: 文件
+    description: 原文归档、下载、删除
+  - name: 提交
+    description: 提交确认、查询、Merkle 证明与收据
+  - name: 验证
+    description: 文件/哈希/批次验证
+  - name: 批次
+    description: Merkle 批次准备、确认、清单
+  - name: 查重
+    description: 文本相似度比较
+  - name: 统计与报表
+    description: 概览、作业/学生统计、CSV 导出
+  - name: 审计
+    description: 教师/管理员审计日志
+  - name: 申诉与通知
+    description: 学生申诉、教师处理结果与站内通知
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      tags: [系统]
+      summary: 健康检查
+      security: []
+      responses:
+        '200':
+          description: 服务、数据库与链状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthEnvelope'
+  /openapi.yaml:
+    get:
+      tags: [系统]
+      summary: 本 OpenAPI 文档
+      security: []
+      responses:
+        '200':
+          description: OpenAPI YAML
+          content:
+            application/yaml:
+              schema:
+                type: string
+  /auth/nonce:
+    post:
+      tags: [认证]
+      summary: 获取登录 nonce
+      description: 限流 30 次/分钟/IP；nonce 5 分钟过期。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address]
+              properties:
+                address:
+                  type: string
+                  example: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266'
+      responses:
+        '200':
+          description: nonce 与待签名消息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NonceEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /auth/login:
+    post:
+      tags: [认证]
+      summary: 钱包签名登录
+      description: 对 nonce 消息做 personal_sign，返回 JWT 与用户。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address, signature]
+              properties:
+                address:
+                  type: string
+                signature:
+                  type: string
+                  example: '0x...'
+      responses:
+        '200':
+          description: JWT 与用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /auth/me:
+    get:
+      tags: [认证]
+      summary: 当前登录用户
+      responses:
+        '200':
+          description: 当前用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /auth/refresh:
+    post:
+      tags: [认证]
+      summary: 刷新 JWT
+      description: 使用仍有效的 token 换取新 token；前端在到期前 60 秒调用。
+      responses:
+        '200':
+          description: 新 JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /users/me:
+    get:
+      tags: [用户]
+      summary: 当前用户资料
+      responses:
+        '200':
+          description: 当前用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [用户]
+      summary: 修改自己的资料
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                studentNo: { type: string }
+                name: { type: string }
+                email: { type: string }
+                department: { type: string }
+      responses:
+        '200':
+          description: 更新后的用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /users:
+    get:
+      tags: [用户]
+      summary: 用户列表（教师/管理员）
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: role
+          in: query
+          schema:
+            type: string
+            enum: [student, teacher, admin]
+        - name: keyword
+          in: query
+          description: 匹配钱包地址、姓名、学号、邮箱
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 分页用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPageEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /users/{id}:
+    get:
+      tags: [用户]
+      summary: 用户详情（教师/管理员）
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 用户与提交数
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDetailEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /students/profile:
+    post:
+      tags: [用户]
+      summary: 新建/更新学生姓名、学号、备注（教师/管理员）
+      description: 地址统一转为 EIP-55 校验和格式；教师不能修改管理员资料；写入审计日志。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [walletAddress]
+              properties:
+                walletAddress:
+                  type: string
+                  example: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8'
+                name:
+                  type: string
+                  example: 张三
+                studentNo:
+                  type: string
+                  example: '2026001'
+                note:
+                  type: string
+                  example: 班长
+      responses:
+        '200':
+          description: 保存后的用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /users/{id}/role:
+    post:
+      tags: [用户]
+      summary: 修改后端角色（教师/管理员）
+      description: 教师不能授予或修改 admin。
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role:
+                  type: string
+                  enum: [student, teacher, admin]
+      responses:
+        '200':
+          description: 更新结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: integer, example: 0 }
+                  message: { type: string, example: ok }
+                  data:
+                    type: object
+                    properties:
+                      id: { type: integer }
+                      role: { type: string }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /users/{id}/wallet:
+    post:
+      tags: [用户]
+      summary: 绑定/更换钱包地址（教师/管理员）
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [walletAddress]
+              properties:
+                walletAddress:
+                  type: string
+      responses:
+        '200':
+          description: 更新结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: integer, example: 0 }
+                  message: { type: string, example: ok }
+                  data:
+                    type: object
+                    properties:
+                      id: { type: integer }
+                      walletAddress: { type: string }
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /courses:
+    get:
+      tags: [课程]
+      summary: 课程列表
+      responses:
+        '200':
+          description: 课程数组
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseListEnvelope'
+    post:
+      tags: [课程]
+      summary: 创建课程（教师/管理员）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name]
+              properties:
+                code: { type: string, example: BC2026 }
+                name: { type: string, example: 区块链技术与应用 }
+                term: { type: string, example: 2026 秋 }
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /courses/{id}:
+    get:
+      tags: [课程]
+      summary: 课程详情
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 课程
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseEnvelope'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [课程]
+      summary: 更新课程（教师/管理员）
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code: { type: string }
+                name: { type: string }
+                term: { type: string }
+      responses:
+        '200':
+          description: 更新后的课程
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [课程]
+      summary: 删除课程（教师/管理员）
+      description: 课程下存在作业时返回 40901。
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: integer, example: 0 }
+                  message: { type: string, example: ok }
+                  data:
+                    type: object
+                    properties:
+                      id: { type: integer }
+                      deleted: { type: boolean, example: true }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /assignments:
+    get:
+      tags: [作业]
+      summary: 作业列表
+      parameters:
+        - name: courseId
+          in: query
+          schema: { type: integer }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, closed] }
+      responses:
+        '200':
+          description: 作业数组
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentListEnvelope'
+    post:
+      tags: [作业]
+      summary: 登记作业（教师/管理员）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [chainAssignmentId, title]
+              properties:
+                courseId: { type: integer }
+                chainAssignmentId: { type: integer, format: int64, example: 1 }
+                title: { type: string }
+                description: { type: string }
+                deadline:
+                  type: string
+                  format: date-time
+                metadataUri: { type: string }
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /assignments/{id}:
+    get:
+      tags: [作业]
+      summary: 作业详情与统计
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 作业与提交统计
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentDetailEnvelope'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [作业]
+      summary: 更新作业（教师/管理员）
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                description: { type: string }
+                deadline: { type: string, format: date-time }
+                status: { type: string, enum: [active, closed] }
+                metadataUri: { type: string }
+                courseId:
+                  type: integer
+                  description: 关联课程；0 表示解除关联
+
+      responses:
+        '200':
+          description: 更新后的作业
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentEnvelope'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /assignments/{id}/submissions:
+    get:
+      tags: [作业]
+      summary: 作业下的提交
+      description: 学生只能看到自己的记录。
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 提交数组
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionListEnvelope'
+  /files:
+    get:
+      tags: [文件]
+      summary: 文件列表
+      description: 学生只看本人文件，教师/管理员看全部。
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: keyword
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: 分页文件
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FilePageEnvelope'
+    post:
+      tags: [文件]
+      summary: 上传原文归档
+      description: multipart 上传；可选 sha256 字段用于核对前端哈希。限流 20 次/分钟/IP。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                sha256:
+                  type: string
+                  description: 可选；`0x` + 64 位十六进制
+      responses:
+        '201':
+          description: 文件元数据
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadedFileEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '413':
+          description: 文件超过大小限制（41301）
+        '415':
+          description: 不支持的文件类型（41501）
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /files/{id}:
+    get:
+      tags: [文件]
+      summary: 下载文件
+      description: 返回二进制流；非本人文件且非教师/管理员时 40301。
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 文件内容
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [文件]
+      summary: 删除文件
+      description: 删除文件元数据与物理文件，并在事务中把 submissions.file_id 置空；链上记录不变。
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: integer, example: 0 }
+                  message: { type: string, example: ok }
+                  data:
+                    type: object
+                    properties:
+                      id: { type: integer }
+                      deleted: { type: boolean, example: true }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /submissions/confirm:
+    post:
+      tags: [提交]
+      summary: 确认链上提交并归档原文
+      description: 后端按交易哈希回读链上事件，核对文件哈希与提交者后写入索引，并关联 fileId。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [txHash, fileId]
+              properties:
+                txHash:
+                  type: string
+                fileId:
+                  type: integer
+      responses:
+        '200':
+          description: 索引后的提交与链上记录
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionConfirmEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          description: 链客户端不可用或交易校验失败（50201）
+  /submissions:
+    get:
+      tags: [提交]
+      summary: 提交列表
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: assignmentId
+          in: query
+          schema: { type: integer }
+        - name: student
+          in: query
+          description: 学生钱包地址
+          schema: { type: string }
+        - name: keyword
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: 分页提交
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionPageEnvelope'
+  /submissions/{id}:
+    get:
+      tags: [提交]
+      summary: 提交详情
+      description: 学生只能查看自己的记录。
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 提交详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /submissions/{id}/proof:
+    get:
+      tags: [提交]
+      summary: 提交的 Merkle 证明
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 证明节点（未入批次时字段为空）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProofEnvelope'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /submissions/{id}/receipt:
+    get:
+      tags: [提交]
+      summary: 提交收据（证据包）
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 提交、作业、Merkle 证明与签发时间
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /chain-submissions/{chainId}/receipt:
+    get:
+      tags: [提交]
+      summary: 按链上提交编号导出收据
+      description: 供前端直接使用链上记录编号下载 JSON 证据包；学生只能读取自己的记录。
+      parameters:
+        - name: chainId
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200':
+          description: 提交、作业、Merkle 证明与签发时间
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReceiptEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /verify/file:
+    post:
+      tags: [验证]
+      summary: 上传文件并按 SHA-256 验证
+      security: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: 验证结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerificationEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /verify/hash/{hash}:
+    get:
+      tags: [验证]
+      summary: 按哈希验证
+      security: []
+      parameters:
+        - name: hash
+          in: path
+          required: true
+          description: '`0x` + 64 位十六进制 SHA-256'
+          schema: { type: string }
+      responses:
+        '200':
+          description: 验证结果（source=chain/database/none）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerificationEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /batches/prepare:
+    post:
+      tags: [批次]
+      summary: 准备 Merkle 批次（教师/管理员）
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                assignmentId:
+                  type: integer
+                  description: 本地作业 ID；省略则选择全部
+                submissionIds:
+                  type: array
+                  items: { type: integer }
+                from:
+                  type: string
+                  format: date-time
+                  description: 区块时间下限
+                to:
+                  type: string
+                  format: date-time
+                  description: 区块时间上限
+                range:
+                  type: object
+                  description: 与 from/to 等价的嵌套写法
+                  properties:
+                    from: { type: string, format: date-time }
+                    to: { type: string, format: date-time }
+      responses:
+        '200':
+          description: root、count、manifest 与参与提交
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchPrepareEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /batches/confirm:
+    post:
+      tags: [批次]
+      summary: 确认已上链的批次（教师/管理员）
+      description: 从链上回读批次交易，重建 Merkle 根并与链上 root 校验，一致后保存清单。限流 30 次/分钟/IP。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [txHash, root, manifest]
+              properties:
+                txHash: { type: string }
+                root: { type: string }
+                manifest:
+                  $ref: '#/components/schemas/Manifest'
+      responses:
+        '200':
+          description: 批次与清单
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchConfirmEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          description: 链客户端不可用或无法验证批次交易（50201）
+  /batches:
+    get:
+      tags: [批次]
+      summary: 批次列表
+      responses:
+        '200':
+          description: 批次数组与清单存在标记
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchListEnvelope'
+  /batches/{id}/manifest:
+    get:
+      tags: [批次]
+      summary: 批次清单（原始 JSON）
+      description: 直接返回清单 JSON，不使用统一信封；默认按本地主键，?by=chain 时按链上批次编号。
+      parameters:
+        - $ref: '#/components/parameters/ID'
+        - name: by
+          in: query
+          schema: { type: string, enum: [chain] }
+      responses:
+        '200':
+          description: Merkle 清单
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Manifest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /batches/{id}/verify:
+    post:
+      tags: [验证]
+      summary: 验证批次 proof
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+        - name: by
+          in: query
+          description: 传 chain 时按链上批次编号查找，否则按本地主键
+          schema: { type: string, enum: [chain] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                submissionId:
+                  type: integer
+                  description: 提供时从清单自动取 leaf/proof
+                leaf:
+                  type: string
+                proof:
+                  type: array
+                  items: { type: string }
+      responses:
+        '200':
+          description: 验证结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchVerifyEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          description: 链上验证失败（50201）
+  /similarity/compare:
+    post:
+      tags: [查重]
+      summary: 文本相似度比较
+      description: 仅支持文本类文件；学生只能比较自己上传的文件。结果为人工核查线索，不构成抄袭认定。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fileIdA, fileIdB]
+              properties:
+                fileIdA: { type: integer }
+                fileIdB: { type: integer }
+      responses:
+        '200':
+          description: 相似度与链上时间线
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimilarityEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /similarity/reports/{id}:
+    get:
+      tags: [查重]
+      summary: 查重报告
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 查重报告
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: integer, example: 0 }
+                  message: { type: string, example: ok }
+                  data:
+                    $ref: '#/components/schemas/SimilarityReport'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /appeals:
+    post:
+      tags: [申诉与通知]
+      summary: 发起申诉
+      description: 只能对自己名下的提交发起申诉；理由至少 4 个字。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                submissionId:
+                  type: integer
+                  description: 本地提交主键；与 chainSubmissionId 二选一
+                chainSubmissionId:
+                  type: integer
+                  format: int64
+                reason: { type: string }
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppealEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    get:
+      tags: [申诉与通知]
+      summary: 申诉列表
+      description: 学生只看自己的申诉；教师/管理员看全部。
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [pending, accepted, rejected]
+      responses:
+        '200':
+          description: 分页申诉
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppealPageEnvelope'
+  /appeals/{id}/resolve:
+    post:
+      tags: [申诉与通知]
+      summary: 处理申诉（教师/管理员）
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [accepted, rejected]
+                resolution: { type: string }
+      responses:
+        '200':
+          description: 处理结果与生成的通知
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResolveAppealEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /notifications:
+    get:
+      tags: [申诉与通知]
+      summary: 我的通知
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 分页通知与未读数
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPageEnvelope'
+  /notification/{id}/read:
+    post:
+      tags: [申诉与通知]
+      summary: 标记单条通知已读
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 更新后的通知
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /notifications/read-all:
+    post:
+      tags: [申诉与通知]
+      summary: 全部标记已读
+      responses:
+        '200':
+          description: 更新条数
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: integer, example: 0 }
+                  message: { type: string, example: ok }
+                  data:
+                    type: object
+                    properties:
+                      updated: { type: integer, format: int64 }
+  /stats/overview:
+    get:
+      tags: [统计与报表]
+      summary: 总览统计
+      responses:
+        '200':
+          description: 本地计数与链上统计
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatsOverviewEnvelope'
+  /stats/assignments/{id}:
+    get:
+      tags: [统计与报表]
+      summary: 作业统计
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 作业与提交/逾期/重复计数
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentStatsEnvelope'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /stats/students/{id}:
+    get:
+      tags: [统计与报表]
+      summary: 学生统计
+      description: 教师/管理员可查任意学生；学生只能查自己。
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 学生与提交/逾期/重复计数
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentStatsEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /reports/export:
+    get:
+      tags: [统计与报表]
+      summary: 导出提交 CSV（教师/管理员）
+      parameters:
+        - name: assignmentId
+          in: query
+          schema: { type: integer }
+        - name: chainAssignmentId
+          in: query
+          schema: { type: integer, format: int64 }
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: CSV 文件（UTF-8 BOM，公式前缀转义）
+          content:
+            text/csv:
+              schema:
+                type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /admin/config:
+    get:
+      tags: [审计]
+      summary: 只读运行配置（管理员）
+      responses:
+        '200':
+          description: 链、索引器、上传与限流配置
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: integer, example: 0 }
+                  message: { type: string, example: ok }
+                  data:
+                    type: object
+                    properties:
+                      chainId: { type: integer, format: int64 }
+                      rpcUrl: { type: string }
+                      contractAddress: { type: string }
+                      maxUploadMB: { type: integer, format: int64 }
+                      indexerEnabled: { type: boolean }
+                      indexerInterval: { type: string }
+                      redisEnabled: { type: boolean }
+                      webEnabled: { type: boolean }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    patch:
+      tags: [审计]
+      summary: 修改运行配置（当前不支持）
+      description: 配置修改需要重启后端；当前返回 50101。
+      responses:
+        '501':
+          description: 暂不支持在线修改
+  /admin/audit-logs:
+    get:
+      tags: [审计]
+      summary: 审计日志（教师/管理员）
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: action
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: 分页审计日志
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditPageEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    Page:
+      name: page
+      in: query
+      description: 页码，从 1 开始
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: pageSize
+      in: query
+      description: 每页数量，最大 100
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+  responses:
+    BadRequest:
+      description: 参数错误（40001）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: 未登录或 token 失效（40101/40102）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: 角色无权（40301）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: 资源不存在（40401）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: 唯一性或状态冲突（40901）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooManyRequests:
+      description: 触发限流（42901）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ServerError:
+      description: 服务端错误（50001）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      properties:
+        code:
+          type: integer
+          example: 40001
+        message:
+          type: string
+          example: 参数不正确
+        data:
+          nullable: true
+        requestId:
+          type: string
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        walletAddress:
+          type: string
+          example: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266'
+        studentNo: { type: string }
+        name: { type: string }
+        email: { type: string }
+        department: { type: string }
+        note: { type: string }
+        role:
+          type: string
+          enum: [student, teacher, admin]
+        status:
+          type: string
+          enum: [active, disabled]
+        chainAuthorized: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Course:
+      type: object
+      properties:
+        id: { type: integer }
+        code: { type: string }
+        name: { type: string }
+        term: { type: string }
+        teacherId: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Assignment:
+      type: object
+      properties:
+        id: { type: integer }
+        courseId: { type: integer }
+        chainAssignmentId: { type: integer, format: int64 }
+        title: { type: string }
+        course: { type: string }
+        creator: { type: string }
+        description: { type: string }
+        deadline:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          enum: [active, closed]
+        metadataUri: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    FileAsset:
+      type: object
+      properties:
+        id: { type: integer }
+        ownerId: { type: integer }
+        fileName: { type: string }
+        mimeType: { type: string }
+        sizeBytes: { type: integer, format: int64 }
+        sha256: { type: string }
+        createdAt: { type: string, format: date-time }
+    Submission:
+      type: object
+      properties:
+        id: { type: integer }
+        chainSubmissionId: { type: integer, format: int64 }
+        chainAssignmentId: { type: integer, format: int64 }
+        assignmentId: { type: integer }
+        userId: { type: integer }
+        submitter: { type: string }
+        fileId: { type: integer, nullable: true }
+        fileHash: { type: string }
+        fileName: { type: string }
+        uri: { type: string }
+        blockNumber: { type: integer, format: int64 }
+        blockTime: { type: string, format: date-time }
+        txHash: { type: string }
+        late: { type: boolean }
+        duplicate: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    Batch:
+      type: object
+      properties:
+        id: { type: integer }
+        chainBatchId: { type: integer, format: int64 }
+        root: { type: string }
+        count: { type: integer }
+        blockNumber: { type: integer, format: int64 }
+        blockTime: { type: string, format: date-time }
+        txHash: { type: string }
+        anchor: { type: string }
+        createdAt: { type: string, format: date-time }
+    ManifestEntry:
+      type: object
+      properties:
+        submissionId: { type: integer, format: int64 }
+        assignmentId: { type: integer, format: int64 }
+        fileName: { type: string }
+        fileHash: { type: string }
+        submitter: { type: string }
+        timestamp: { type: integer, format: int64 }
+        leaf: { type: string }
+        proof:
+          type: array
+          items: { type: string }
+    Manifest:
+      type: object
+      properties:
+        version: { type: integer, example: 1 }
+        root: { type: string }
+        count: { type: integer }
+        batchId: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManifestEntry'
+    SimilarityReport:
+      type: object
+      properties:
+        id: { type: integer }
+        submissionAId: { type: integer, nullable: true }
+        submissionBId: { type: integer, nullable: true }
+        fileAId: { type: integer }
+        fileBId: { type: integer }
+        jaccard: { type: number, format: double }
+        containment: { type: number, format: double }
+        identical: { type: boolean }
+        provider: { type: string }
+        createdAt: { type: string, format: date-time }
+    AuditLog:
+      type: object
+      properties:
+        id: { type: integer }
+        actorId: { type: integer }
+        action: { type: string }
+        targetType: { type: string }
+        targetId: { type: string }
+        detail: { type: string }
+        ip: { type: string }
+        createdAt: { type: string, format: date-time }
+    UserEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          $ref: '#/components/schemas/User'
+    UserDetailEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            user:
+              $ref: '#/components/schemas/User'
+            submissions: { type: integer, format: int64 }
+    UserPageEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/User'
+            page: { type: integer }
+            pageSize: { type: integer }
+            total: { type: integer, format: int64 }
+    NonceEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            nonce: { type: string }
+            message: { type: string }
+            expiresAt: { type: string, format: date-time }
+    LoginEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            token: { type: string }
+            expiresIn: { type: integer, example: 86400 }
+            user:
+              $ref: '#/components/schemas/User'
+    CourseEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          $ref: '#/components/schemas/Course'
+    CourseListEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Course'
+    AssignmentEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          $ref: '#/components/schemas/Assignment'
+    AssignmentListEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Assignment'
+    AssignmentDetailEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            assignment:
+              $ref: '#/components/schemas/Assignment'
+            stats:
+              type: object
+              properties:
+                submissions: { type: integer, format: int64 }
+                late: { type: integer, format: int64 }
+                duplicate: { type: integer, format: int64 }
+    UploadedFileEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            fileId: { type: integer }
+            fileName: { type: string }
+            mimeType: { type: string }
+            sizeBytes: { type: integer, format: int64 }
+            sha256: { type: string }
+            url: { type: string }
+    FileEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          $ref: '#/components/schemas/FileAsset'
+    FilePageEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/FileAsset'
+            page: { type: integer }
+            pageSize: { type: integer }
+            total: { type: integer, format: int64 }
+    SubmissionEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          $ref: '#/components/schemas/Submission'
+    SubmissionListEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Submission'
+    SubmissionPageEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Submission'
+            page: { type: integer }
+            pageSize: { type: integer }
+            total: { type: integer, format: int64 }
+    SubmissionConfirmEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            submission:
+              $ref: '#/components/schemas/Submission'
+            chainSubmission:
+              type: object
+              description: 链上回读的提交记录
+            assignmentRegistered: { type: boolean }
+    ProofEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          additionalProperties: true
+          description: leaf/proof/batchId 等字段；未入批次时为空
+    ReceiptEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            submission:
+              $ref: '#/components/schemas/Submission'
+            assignment:
+              $ref: '#/components/schemas/Assignment'
+            merkle:
+              type: object
+              additionalProperties: true
+            hasMerkle: { type: boolean }
+            issuedAt: { type: string, format: date-time }
+    VerificationEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            sha256: { type: string }
+            fileName: { type: string }
+            found: { type: boolean }
+            source:
+              type: string
+              enum: [chain, database, none]
+            firstRecord:
+              type: object
+              nullable: true
+              additionalProperties: true
+            sameHashRecords:
+              type: array
+              items:
+                $ref: '#/components/schemas/Submission'
+            chainError: { type: string }
+    BatchPrepareEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            root: { type: string }
+            count: { type: integer }
+            manifest:
+              $ref: '#/components/schemas/Manifest'
+            submissions:
+              type: array
+              items:
+                $ref: '#/components/schemas/Submission'
+    BatchConfirmEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            batch:
+              $ref: '#/components/schemas/Batch'
+            manifest:
+              $ref: '#/components/schemas/Manifest'
+    BatchListEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  batch:
+                    $ref: '#/components/schemas/Batch'
+                  hasManifest: { type: boolean }
+    BatchVerifyEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            valid: { type: boolean }
+            batchId: { type: integer, format: int64 }
+            localBatchId: { type: integer }
+            submissionId: { type: integer, format: int64 }
+            leaf: { type: string }
+            proof:
+              type: array
+              items: { type: string }
+    SimilarityEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            reportId: { type: integer }
+            jaccard: { type: number, format: double }
+            containment: { type: number, format: double }
+            identical: { type: boolean }
+            charCountA: { type: integer }
+            charCountB: { type: integer }
+            shingleCountA: { type: integer }
+            shingleCountB: { type: integer }
+            fileA:
+              $ref: '#/components/schemas/FileAsset'
+            fileB:
+              $ref: '#/components/schemas/FileAsset'
+            recordA:
+              $ref: '#/components/schemas/Submission'
+            recordB:
+              $ref: '#/components/schemas/Submission'
+            disclaimer: { type: string }
+    StatsOverviewEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            assignments: { type: integer, format: int64 }
+            submissions: { type: integer, format: int64 }
+            batches: { type: integer, format: int64 }
+            duplicates: { type: integer, format: int64 }
+            chain:
+              type: object
+              additionalProperties: true
+            chainError: { type: string }
+    AssignmentStatsEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            assignment:
+              $ref: '#/components/schemas/Assignment'
+            submissions: { type: integer, format: int64 }
+            late: { type: integer, format: int64 }
+            duplicate: { type: integer, format: int64 }
+    StudentStatsEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            user:
+              $ref: '#/components/schemas/User'
+            submissions: { type: integer, format: int64 }
+            late: { type: integer, format: int64 }
+            duplicate: { type: integer, format: int64 }
+    AuditPageEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/AuditLog'
+            page: { type: integer }
+            pageSize: { type: integer }
+            total: { type: integer, format: int64 }
+    Appeal:
+      type: object
+      properties:
+        id: { type: integer }
+        submissionId: { type: integer }
+        chainSubmissionId: { type: integer, format: int64 }
+        fileName: { type: string }
+        userId: { type: integer }
+        reason: { type: string }
+        status:
+          type: string
+          enum: [pending, accepted, rejected]
+        resolution: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    Notification:
+      type: object
+      properties:
+        id: { type: integer }
+        userId: { type: integer }
+        type: { type: string }
+        title: { type: string }
+        body: { type: string }
+        readAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt: { type: string, format: date-time }
+    AppealEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          $ref: '#/components/schemas/Appeal'
+    AppealPageEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Appeal'
+            page: { type: integer }
+            pageSize: { type: integer }
+            total: { type: integer, format: int64 }
+    ResolveAppealEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            appeal:
+              $ref: '#/components/schemas/Appeal'
+            notification:
+              $ref: '#/components/schemas/Notification'
+    NotificationEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          $ref: '#/components/schemas/Notification'
+    NotificationPageEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Notification'
+            page: { type: integer }
+            pageSize: { type: integer }
+            total: { type: integer, format: int64 }
+            unread: { type: integer, format: int64 }
+    HealthEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        data:
+          type: object
+          properties:
+            status: { type: string, example: ok }
+            database: { type: string, example: ok }
+            chain: { type: string, example: ok }
+            latestBlock: { type: integer, format: int64 }
+            contractAddress: { type: string }
+            chainId: { type: integer, format: int64 }

@@ -1,0 +1,171 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"gorm.io/gorm"
+
+	"chainproof/backend/internal/auth"
+	"chainproof/backend/internal/chain"
+	"chainproof/backend/internal/config"
+	"chainproof/backend/internal/database"
+	"chainproof/backend/internal/handler"
+	"chainproof/backend/internal/model"
+)
+
+func main() {
+	log.SetFlags(log.LstdFlags | log.Lshortfile)
+	config.LoadDotEnv(".env")
+
+	cfg := config.Load()
+	if cfg.JWTSecret == "dev-secret-change-me" {
+		log.Printf("warning: JWT_SECRET is using the insecure default; set JWT_SECRET in backend/.env before deployment")
+	}
+	if err := handler.ConfigureRedisRateLimit(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB); err != nil {
+		log.Printf("redis rate limit disabled, using in-memory limiter: %v", err)
+	} else if cfg.RedisAddr != "" {
+		log.Printf("redis rate limit enabled: addr=%s db=%d", cfg.RedisAddr, cfg.RedisDB)
+		defer handler.CloseRedisRateLimit()
+	}
+	db, err := database.Open(cfg.DatabaseDSN)
+	if err != nil {
+		log.Fatalf("open database: %v", err)
+	}
+
+	jwtManager := auth.NewManager(cfg.JWTSecret, cfg.JWTExpiry)
+
+	var chainReader chain.Reader
+	var chainClient *chain.Client
+	deployment, deploymentErr := chain.LoadDeployment(cfg.ContractABIPath)
+	if deploymentErr != nil {
+		log.Printf("chain disabled: %v", deploymentErr)
+	} else {
+		if strings.TrimSpace(cfg.ContractAddress) == "" {
+			cfg.ContractAddress = deployment.Address
+		}
+		client, clientErr := chain.NewClient(cfg.ChainRPCURL, cfg.ContractAddress, deployment.ABI)
+		if clientErr != nil {
+			log.Printf("chain disabled: %v", clientErr)
+		} else {
+			chainClient = client
+			chainReader = client
+			defer chainClient.Close()
+			log.Printf("chain connected: rpc=%s contract=%s", cfg.ChainRPCURL, cfg.ContractAddress)
+		}
+	}
+
+	bootstrapUsers(db, cfg, chainReader)
+
+	server := handler.New(cfg, db, jwtManager, chainReader)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if chainReader != nil && cfg.IndexerEnabled {
+		indexer := chain.NewIndexer(chainReader, db, cfg.IndexerInterval)
+		go indexer.Run(ctx)
+		log.Printf("chain indexer started: interval=%s", cfg.IndexerInterval)
+	}
+
+	httpServer := &http.Server{
+		Addr:              ":" + cfg.HTTPPort,
+		Handler:           server.Router(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	go func() {
+		log.Printf("ChainProof API listening on http://127.0.0.1:%s", cfg.HTTPPort)
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("http server: %v", err)
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
+	<-quit
+	log.Println("shutting down...")
+
+	cancel()
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer shutdownCancel()
+	_ = httpServer.Shutdown(shutdownCtx)
+}
+
+func bootstrapUsers(db *gorm.DB, cfg config.Config, chainReader chain.Reader) {
+	if strings.TrimSpace(cfg.BootstrapTeacher) != "" {
+		if !auth.IsAddress(cfg.BootstrapTeacher) {
+			log.Printf("invalid BOOTSTRAP_TEACHER_ADDRESS: %s", cfg.BootstrapTeacher)
+		} else {
+			upsertBootstrapUser(db, auth.NormalizeAddress(cfg.BootstrapTeacher), "teacher")
+		}
+	}
+
+	for _, address := range cfg.BootstrapStudents {
+		if !auth.IsAddress(address) {
+			log.Printf("invalid BOOTSTRAP_STUDENT_ADDRESSES entry: %s", address)
+			continue
+		}
+		normalized := auth.NormalizeAddress(address)
+		upsertBootstrapUser(db, normalized, "student")
+		reconcileStudentAuthorization(db, chainReader, normalized)
+	}
+}
+
+// reconcileStudentAuthorization 兼容早期部署脚本直接 grantRole、没有 StudentAuthorized 事件的链。
+func reconcileStudentAuthorization(db *gorm.DB, chainReader chain.Reader, address string) {
+	if chainReader == nil {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	allowed, err := chainReader.HasRole(ctx, chain.StudentRoleHash(), address)
+	if err != nil {
+		log.Printf("query student role failed for %s: %v", address, err)
+		return
+	}
+	if err := db.Model(&model.User{}).
+		Where("wallet_address = ?", address).
+		Update("chain_authorized", allowed).Error; err != nil {
+		log.Printf("update chain authorization failed for %s: %v", address, err)
+	}
+}
+
+func upsertBootstrapUser(db *gorm.DB, address, role string) {
+	var user model.User
+	err := db.Where("wallet_address = ?", address).First(&user).Error
+	if err == nil {
+		// 已有用户被配置为教师时，纠正历史数据中的角色，避免启动后仍无法调用教师接口。
+		if role == "teacher" && user.Role != "teacher" {
+			user.Role = "teacher"
+			if err := db.Save(&user).Error; err != nil {
+				log.Printf("bootstrap teacher role update failed: %v", err)
+			}
+		}
+		return
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		log.Printf("bootstrap user query failed: %v", err)
+		return
+	}
+
+	user = model.User{
+		WalletAddress: address,
+		Role:          role,
+		Status:        "active",
+	}
+	if err := db.Create(&user).Error; err != nil {
+		log.Printf("bootstrap user create failed: %v", err)
+		return
+	}
+	log.Printf("bootstrap user created: %s (%s)", address, role)
+}

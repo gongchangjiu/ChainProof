@@ -1,0 +1,117 @@
+package merkle
+
+import (
+	"bytes"
+	"errors"
+	"math/big"
+
+	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
+)
+
+// Entry 必须与前端/合约文档中的叶子公式一致：
+// keccak256(keccak256(abi.encode(submissionId, assignmentId, fileHash, submitter, timestamp)))
+type Entry struct {
+	SubmissionID uint64
+	AssignmentID uint64
+	FileHash     [32]byte
+	Submitter    common.Address
+	Timestamp    uint64
+}
+
+var leafArgs = abi.Arguments{
+	{Name: "submissionId", Type: mustType("uint256")},
+	{Name: "assignmentId", Type: mustType("uint256")},
+	{Name: "fileHash", Type: mustType("bytes32")},
+	{Name: "submitter", Type: mustType("address")},
+	{Name: "timestamp", Type: mustType("uint64")},
+}
+
+func mustType(name string) abi.Type {
+	typ, err := abi.NewType(name, "", nil)
+	if err != nil {
+		panic(err)
+	}
+	return typ
+}
+
+func Leaf(entry Entry) common.Hash {
+	encoded, err := leafArgs.Pack(
+		new(big.Int).SetUint64(entry.SubmissionID),
+		new(big.Int).SetUint64(entry.AssignmentID),
+		entry.FileHash,
+		entry.Submitter,
+		entry.Timestamp,
+	)
+	if err != nil {
+		panic(err)
+	}
+	first := crypto.Keccak256(encoded)
+	return common.BytesToHash(crypto.Keccak256(first))
+}
+
+func hashPair(a, b common.Hash) common.Hash {
+	if bytes.Compare(a[:], b[:]) <= 0 {
+		return common.BytesToHash(crypto.Keccak256(append(a[:], b[:]...)))
+	}
+	return common.BytesToHash(crypto.Keccak256(append(b[:], a[:]...)))
+}
+
+// Build 构造 Merkle 树；奇数节点时复制最后一个节点。
+func Build(entries []Entry) (common.Hash, [][]common.Hash, error) {
+	if len(entries) == 0 {
+		return common.Hash{}, nil, errors.New("empty merkle tree")
+	}
+
+	leaves := make([]common.Hash, len(entries))
+	for i, entry := range entries {
+		leaves[i] = Leaf(entry)
+	}
+
+	layers := [][]common.Hash{leaves}
+	for len(layers[len(layers)-1]) > 1 {
+		previous := layers[len(layers)-1]
+		next := make([]common.Hash, 0, (len(previous)+1)/2)
+		for i := 0; i < len(previous); i += 2 {
+			right := previous[i]
+			if i+1 < len(previous) {
+				right = previous[i+1]
+			}
+			next = append(next, hashPair(previous[i], right))
+		}
+		layers = append(layers, next)
+	}
+
+	return layers[len(layers)-1][0], layers, nil
+}
+
+func Proof(layers [][]common.Hash, index int) []common.Hash {
+	if index < 0 || index >= len(layers[0]) {
+		return nil
+	}
+
+	proof := make([]common.Hash, 0, len(layers)-1)
+	cursor := index
+	for level := 0; level < len(layers)-1; level++ {
+		layer := layers[level]
+		sibling := cursor + 1
+		if cursor%2 == 1 {
+			sibling = cursor - 1
+		}
+		if sibling >= len(layer) {
+			sibling = cursor
+		}
+		proof = append(proof, layer[sibling])
+		cursor /= 2
+	}
+	return proof
+}
+
+func Verify(root, leaf common.Hash, proof []common.Hash) bool {
+	current := leaf
+	for _, sibling := range proof {
+		current = hashPair(current, sibling)
+	}
+	return current == root
+}
