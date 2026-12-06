@@ -4,7 +4,7 @@
   "network": "localhost",
   "chainName": "Hardhat Local",
   "rpcUrl": "http://127.0.0.1:8545",
-  "deployedAt": "2026-12-05T17:17:45.723Z",
+  "deployedAt": "2026-12-06T08:36:32.403Z",
   "teacherRole": "0xd16e204b8a42a15ab0ea6bb8ec1ecdfbe69f38074fc865323af19efe7d9573d9",
   "studentRole": "0x36a5c4aaacb6b388bbd448bf11096b7dafc5652bcc9046084fd0e95b1fb0b2cc",
   "abi": [

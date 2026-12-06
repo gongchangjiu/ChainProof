@@ -17,13 +17,21 @@ function log(message) {
   console.log(`[demo] ${message}`);
 }
 
-function run(command, args, label) {
+function runNpmScript(script, label) {
   log(label);
-  const result = spawnSync(command, args, {
-    cwd: root,
-    stdio: "inherit",
-    shell: isWindows
-  });
+  // 直接通过当前 Node 执行 npm-cli，避免 Windows + Node 24 下
+  // spawn({ shell: true }) 退出时触发 libuv 断言并误判部署失败。
+  const npmCli = process.env.npm_execpath;
+  const result = npmCli
+    ? spawnSync(process.execPath, [npmCli, "run", script], {
+        cwd: root,
+        stdio: "inherit"
+      })
+    : spawnSync("npm", ["run", script], {
+        cwd: root,
+        stdio: "inherit",
+        shell: isWindows
+      });
   if (result.status !== 0) {
     throw new Error(`${label.replace(/\.\.\.$/, "")}失败，退出码 ${result.status}`);
   }
@@ -87,9 +95,9 @@ async function main() {
     await waitForRpc("http://127.0.0.1:8545");
     log("本地链已就绪：http://127.0.0.1:8545");
 
-    run("npm", ["run", "deploy:local"], "部署合约...");
-    run("npm", ["run", "seed:local"], "写入演示数据...");
-    run("npm", ["run", "build"], "构建前端静态文件...");
+    runNpmScript("deploy:local", "部署合约...");
+    runNpmScript("seed:local", "写入演示数据...");
+    runNpmScript("build", "构建前端静态文件...");
 
     log("启动完成。");
     log("下一步：在 GoLand 运行后端，然后访问 http://127.0.0.1:8080");
