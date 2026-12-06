@@ -94,7 +94,7 @@
 └─ README.md
 ```
 
-不会提交到 Git 的内容：`node_modules/`、`dist/`、`artifacts/`、`cache/`、`backend/.env`、`backend/data/`、`.idea/`、工具缓存和个人参考资料。详见 [.gitignore](.gitignore)。
+不会提交到 Git 的内容：`node_modules/`、`dist/`、`artifacts/`、`cache/`、`backend/.env`、`backend/data/`、`.idea/` 与工具缓存。课程报告与参考资料位于 `docs/reference/`，随仓库一并发布。详见 [.gitignore](.gitignore)。
 
 ## 快速开始
 

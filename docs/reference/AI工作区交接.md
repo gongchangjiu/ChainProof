@@ -1,0 +1,102 @@
+# ChainProof AI 工作区交接
+
+> 更新时间：2026-12-06  
+> 用途：切换到新 AI 工作区后，先读这份文件，避免重复排查和误改。
+
+## 1. 目录与用途
+
+| 目录 | 用途 |
+|---|---|
+| `D:\大学工作学习生活\课程学习\大三上\区块链技术\实验\创新创业实验\区块链创新作业\二\ChainProof` | **主工作区 / GitHub 仓库**，日常开发、启动演示、提交代码 |
+| `D:\大学工作学习生活\课程学习\大三上\区块链技术\实验\创新创业实验\区块链创新作业\二\WorkBuddy\ChainProof-v1.18-20261206` | **本地存档**，包含 `.env`、`backend/data` 等不发布内容与个人备份 |
+| `ChainProof\docs\reference` | 课程报告、原始模板、PDF 预览；现已随仓库提交（本交接文档也在此目录） |
+
+GitHub：
+
+- 远程：`https://github.com/gongchangjiu/ChainProof.git`
+- 分支：`master`
+- 当前提交：见 `git log -1`；2026-12-06 已将 `docs/reference` 课程报告与参考资料纳入仓库
+
+## 2. 当前状态
+
+- 项目版本：v1.18
+- 合约：`SubmissionRegistry.sol`，Hardhat 19 个测试全部通过
+- Go 后端：`go test ./...`、`go vet ./...` 通过
+- 前端：`npm run build` 通过
+- 文档：`docs/00`–`docs/10`，答辩材料在 `docs/defense`
+- 课程报告：已插入图 1–图 4，图 5 仍需现场截图；PDF 预览 10 页
+- `scripts/start-demo.js` 已修复 Node 24 下 `npm run demo` 的 libuv 断言，**不要回退这个修复**
+
+## 3. 启动演示
+
+依赖：Node.js（当前 v24 可用）、Go 1.25+、MetaMask。
+
+```powershell
+cd 'D:\大学工作学习生活\课程学习\大三上\区块链技术\实验\创新创业实验\区块链创新作业\二\ChainProof'
+
+# 首次或 node_modules 缺失时
+npm install
+
+# 启动本地链、部署合约、写入演示数据、构建前端；终端保持运行
+npm run demo
+```
+
+另开终端或 GoLand：
+
+```powershell
+cd backend
+# 如果 backend\.env 不存在，从 WorkBuddy 存档复制
+if (-not (Test-Path .env)) { Copy-Item 'D:\...\WorkBuddy\ChainProof-v1.18-20261206\backend\.env' .env }
+go run ./cmd/server
+```
+
+浏览器访问 `http://127.0.0.1:8080`。
+
+### GoLand 运行配置
+
+已将旧 `.idea` 复制到 `ChainProof\backend\.idea`。在 GoLand 直接打开 **`ChainProof\backend`** 即可复用已有的 `backend` 和 `chain` 运行配置。
+
+如果配置丢失，再按以下重建：
+
+- 类型：Go Application
+- Package：`chainproof/backend/cmd/server`
+- Working directory：`ChainProof\backend`
+- 不要直接点 `main.go` 左侧绿色三角，否则工作目录可能变成 `backend/cmd/server`，找不到 `.env` 和 `../dist`
+
+## 4. 关键文件
+
+| 文件 | 说明 |
+|---|---|
+| `scripts/start-demo.js` | 一键演示启动脚本，已修复 Node 24 兼容问题 |
+| `backend/.env.example` | 后端配置模板；真实 `.env` 只在本地存档 |
+| `src/deployment.json` | 部署脚本生成的合约地址与 ABI |
+| `docs/defense/diagrams/` | 图 1–图 4 的 PNG/SVG 与生成脚本 |
+| `docs/10-部署使用与演示.md` | 完整启动、演示与排错 |
+| `docs/defense/答辩问答.md` | 答辩问题准备 |
+
+## 5. 不要做
+
+- 不要把 `backend/.env`、`backend/data/` 提交到 GitHub
+- 不要把 WorkBuddy 存档当作开发目录；它只是本地快照，开发请使用 `ChainProof`
+- 课程报告已随仓库发布；若仓库为公开仓库，请确认报告中的姓名、学号等个人信息是否适合公开，后续新增文档不要再写入新的个人信息
+- 不要同时运行 GoLand 的 `chain` 配置和 `npm run demo`，8545 会冲突
+- 不要在链重启后直接使用旧 MetaMask nonce；需要重置账户
+- 不要删除 `scripts/start-demo.js` 中的 `runNpmScript` 修复
+
+## 6. 剩余任务
+
+1. 启动系统，截取图 5（提交成功回执 + 验证通过页面），插入课程报告。
+2. 图 5 插入后可重新导出 PDF；当前 PDF 在 `docs/reference/课程作业要求-区块链创新创业2-预览.pdf`。
+3. 如果继续修改代码或文档，完成后同步：
+   - GitHub：`git add .; git commit; git push`
+   - WorkBuddy：新建一个带日期的存档目录，保留旧存档
+4. 可选后续：服务端正式 PDF、合约查询分页、批次 manifestHash 上链、Playwright/CI、真实 Redis 联调。
+
+## 7. 给新 AI 的第一句话
+
+```text
+先读 ChainProof/docs/reference/AI工作区交接.md、README.md 和 docs/00-文档索引.md。
+不要提交 backend/.env、backend/data。
+启动方式：在 ChainProof 根目录 npm run demo，然后在 GoLand 用 backend 配置启动 Go 服务。
+scripts/start-demo.js 的 Node 24 修复不要回退。
+```
