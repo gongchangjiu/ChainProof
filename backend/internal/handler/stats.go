@@ -99,6 +99,11 @@ func (s *Server) studentStats(c *gin.Context) {
 	})
 }
 
+// sqliteUTCString 把时间归一化为 UTC 文本，配合 SQLite datetime() 处理带时区偏移的存量值。
+func sqliteUTCString(value time.Time) string {
+	return value.UTC().Format("2006-01-02 15:04:05")
+}
+
 func (s *Server) exportReport(c *gin.Context) {
 	query := s.db.Model(&model.Submission{})
 
@@ -116,7 +121,7 @@ func (s *Server) exportReport(c *gin.Context) {
 			fail(c, http.StatusBadRequest, 40001, "from 必须是 RFC3339 时间")
 			return
 		}
-		query = query.Where("block_time >= ?", parsed)
+		query = query.Where("datetime(block_time) >= datetime(?)", sqliteUTCString(parsed))
 	}
 	if to := strings.TrimSpace(c.Query("to")); to != "" {
 		parsed, err := time.Parse(time.RFC3339, to)
@@ -124,7 +129,7 @@ func (s *Server) exportReport(c *gin.Context) {
 			fail(c, http.StatusBadRequest, 40001, "to 必须是 RFC3339 时间")
 			return
 		}
-		query = query.Where("block_time <= ?", parsed)
+		query = query.Where("datetime(block_time) <= datetime(?)", sqliteUTCString(parsed))
 	}
 
 	var submissions []model.Submission

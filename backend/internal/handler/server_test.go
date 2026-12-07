@@ -598,6 +598,95 @@ func TestExportReportEscapesCSVAndFiltersChainAssignment(t *testing.T) {
 	}
 }
 
+// 前端按本地日期生成 UTC 边界；SQLite 里存的是带 +08:00 偏移的文本，
+// 导出与批次范围都必须先归一化到 UTC 再比较。
+func TestDateRangeFiltersHandleLocalTimezoneOffsets(t *testing.T) {
+	teacherKey, _ := crypto.GenerateKey()
+	teacherAddress := crypto.PubkeyToAddress(teacherKey.PublicKey).Hex()
+	server, db, _ := newTestServer(t, teacherAddress)
+	router := server.Router()
+	token := loginForTest(t, router, teacherKey)
+
+	cst := time.FixedZone("UTC+8", 8*60*60)
+	hash := "0x" + strings.Repeat("ab", 32)
+	rows := []model.Submission{
+		{
+			ChainSubmissionID: 101,
+			ChainAssignmentID: 1,
+			UserID:            1,
+			Submitter:         teacherAddress,
+			FileHash:          hash,
+			FileName:          "day-start.txt",
+			BlockTime:         time.Date(2026, 12, 6, 0, 0, 0, 0, cst),
+		},
+		{
+			ChainSubmissionID: 102,
+			ChainAssignmentID: 1,
+			UserID:            1,
+			Submitter:         teacherAddress,
+			FileHash:          hash,
+			FileName:          "day-1830.txt",
+			BlockTime:         time.Date(2026, 12, 6, 18, 30, 0, 0, cst),
+		},
+		{
+			ChainSubmissionID: 103,
+			ChainAssignmentID: 1,
+			UserID:            1,
+			Submitter:         teacherAddress,
+			FileHash:          hash,
+			FileName:          "day-end.txt",
+			BlockTime:         time.Date(2026, 12, 6, 23, 59, 59, 0, cst),
+		},
+		{
+			ChainSubmissionID: 104,
+			ChainAssignmentID: 1,
+			UserID:            1,
+			Submitter:         teacherAddress,
+			FileHash:          hash,
+			FileName:          "next-day.txt",
+			BlockTime:         time.Date(2026, 12, 7, 0, 0, 0, 0, cst),
+		},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 2026-12-06（Asia/Shanghai）对应的 UTC 边界。
+	rangeQuery := "from=2026-12-05T16:00:00Z&to=2026-12-06T15:59:59.999Z"
+
+	exported := performJSON(t, router, http.MethodGet, "/api/v1/reports/export?"+rangeQuery, nil, token)
+	if exported.Code != http.StatusOK {
+		t.Fatalf("export status = %d body=%s", exported.Code, exported.Body.String())
+	}
+	body := exported.Body.String()
+	for _, name := range []string{"day-start.txt", "day-1830.txt", "day-end.txt"} {
+		if !strings.Contains(body, name) {
+			t.Fatalf("export missing %s: %s", name, body)
+		}
+	}
+	if strings.Contains(body, "next-day.txt") {
+		t.Fatalf("export leaked next day record: %s", body)
+	}
+
+	prepared := performJSON(t, router, http.MethodPost, "/api/v1/batches/prepare", map[string]string{
+		"from": "2026-12-05T16:00:00Z",
+		"to":   "2026-12-06T15:59:59.999Z",
+	}, token)
+	if prepared.Code != http.StatusOK {
+		t.Fatalf("prepare status = %d body=%s", prepared.Code, prepared.Body.String())
+	}
+	var data struct {
+		Count int `json:"count"`
+	}
+	envelope := decodeEnvelope(t, prepared)
+	if err := json.Unmarshal(envelope.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if data.Count != 3 {
+		t.Fatalf("prepare count = %d, want 3 body=%s", data.Count, prepared.Body.String())
+	}
+}
+
 func TestStudentProfilePersistence(t *testing.T) {
 	teacherKey, _ := crypto.GenerateKey()
 	teacherAddress := crypto.PubkeyToAddress(teacherKey.PublicKey).Hex()

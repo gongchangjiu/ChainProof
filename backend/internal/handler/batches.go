@@ -66,10 +66,10 @@ func (s *Server) prepareBatch(c *gin.Context) {
 		}
 	}
 	if from != nil {
-		query = query.Where("block_time >= ?", *from)
+		query = query.Where("datetime(block_time) >= datetime(?)", sqliteUTCString(*from))
 	}
 	if to != nil {
-		query = query.Where("block_time <= ?", *to)
+		query = query.Where("datetime(block_time) <= datetime(?)", sqliteUTCString(*to))
 	}
 
 	var submissions []model.Submission
