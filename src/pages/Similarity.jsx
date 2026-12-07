@@ -7,6 +7,10 @@ import { formatBytes, formatTime, shortAddress, shortHash } from "../lib/format"
 import { sha256File } from "../lib/hash";
 import { compareTextFiles, isTextFile } from "../lib/similarity";
 
+// 与 lib/similarity.js 的 TEXT_EXTENSIONS 保持一致，让文件选择器先拦掉 PDF/Word。
+const TEXT_ACCEPT =
+  ".txt,.md,.markdown,.csv,.json,.js,.jsx,.ts,.tsx,.py,.java,.c,.cpp,.h,.hpp,.html,.css,.scss,.sol,.sql,.xml,.yml,.yaml,.log,.tex";
+
 function verdictFor(score) {
   if (score >= 90) return { label: "高度重合", tone: "danger", text: "两份文本几乎一致，建议优先人工核查。" };
   if (score >= 60) return { label: "明显重合", tone: "warning", text: "两份文本存在较大范围的重合内容。" };
@@ -46,6 +50,19 @@ export default function Similarity({ readContract, wallet, notify }) {
 
     setError("");
     setResult(null);
+
+    if (!isTextFile(file)) {
+      if (side === "A") {
+        setFileA(null);
+        setHashA("");
+      } else {
+        setFileB(null);
+        setHashB("");
+      }
+      setError("演示版相似度算法只支持文本类文件（txt、md、csv、代码等）。PDF/Word 请先转为文本。");
+      return;
+    }
+
     if (side === "A") {
       setFileA(file);
       setHashA("");
@@ -183,9 +200,13 @@ export default function Similarity({ readContract, wallet, notify }) {
           <label className="dropzone compact">
             <input
               type="file"
+              accept={TEXT_ACCEPT}
               hidden
               disabled={comparing}
-              onChange={(event) => selectFile("A", event.target.files?.[0])}
+              onChange={(event) => {
+                selectFile("A", event.target.files?.[0]);
+                event.target.value = "";
+              }}
             />
             <span className="dropzone-icon">
               <Icon name="file" size={22} />
@@ -214,9 +235,13 @@ export default function Similarity({ readContract, wallet, notify }) {
           <label className="dropzone compact">
             <input
               type="file"
+              accept={TEXT_ACCEPT}
               hidden
               disabled={comparing}
-              onChange={(event) => selectFile("B", event.target.files?.[0])}
+              onChange={(event) => {
+                selectFile("B", event.target.files?.[0]);
+                event.target.value = "";
+              }}
             />
             <span className="dropzone-icon">
               <Icon name="file" size={22} />
