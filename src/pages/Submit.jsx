@@ -4,6 +4,7 @@ import { Badge, CopyButton, EmptyState, Field, Spinner } from "../components/ui"
 import { confirmSubmissionOnServer, uploadFileToServer } from "../lib/api";
 import { CHAIN_NAME, CONTRACT_ADDRESS, EXPECTED_CHAIN_ID, normalizeSubmission } from "../lib/chain";
 import {
+  estimateChainNow,
   formatBytes,
   formatTime,
   isDeadlinePassed,
@@ -30,6 +31,7 @@ export default function Submit({
   wallet,
   roles,
   assignments,
+  chainNow,
   selectedAssignmentId,
   onRefresh,
   notify,
@@ -52,6 +54,7 @@ export default function Submit({
   const hashRequestRef = useRef(0);
 
   const selectedAssignment = assignments.find((item) => String(item.id) === assignmentId);
+  const nowSeconds = estimateChainNow(chainNow);
 
   useEffect(() => {
     if (selectedAssignmentId) setAssignmentId(String(selectedAssignmentId));
@@ -444,7 +447,7 @@ export default function Submit({
                     <span className="assignment-id">#{item.id}</span>
                     {!item.active ? (
                       <Badge tone="neutral">已关闭</Badge>
-                    ) : item.deadline && isDeadlinePassed(item.deadline) ? (
+                    ) : item.deadline && isDeadlinePassed(item.deadline, nowSeconds) ? (
                       <Badge tone="warning">已截止</Badge>
                     ) : (
                       <Badge tone="success">进行中</Badge>
@@ -455,7 +458,7 @@ export default function Submit({
                   <span className="assignment-deadline">
                     <Icon name="clock" size={13} />
                     {item.deadline
-                      ? isDeadlinePassed(item.deadline)
+                      ? isDeadlinePassed(item.deadline, nowSeconds)
                         ? "已截止（提交将标记逾期）"
                         : `截止 ${formatTime(item.deadline)}`
                       : "长期有效"}

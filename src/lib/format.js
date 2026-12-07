@@ -63,8 +63,13 @@ export function isValidHash(value) {
   return /^0x[0-9a-fA-F]{64}$/.test((value || "").trim());
 }
 
-export function isDeadlinePassed(deadline) {
-  return Boolean(deadline) && Number(deadline) * 1000 < Date.now();
+export function isDeadlinePassed(deadline, nowSeconds = Math.floor(Date.now() / 1000)) {
+  return Boolean(deadline) && Number(deadline) < Number(nowSeconds);
+}
+
+// 估算下一次出块时间：Hardhat 出块不早于本机时间，也不早于父区块时间。
+export function estimateChainNow(latestTimestamp) {
+  return Math.max(Number(latestTimestamp) || 0, Math.floor(Date.now() / 1000));
 }
 
 export function toUnixSeconds(value) {

@@ -11,6 +11,7 @@ import {
 } from "../lib/api";
 import { CHAIN_NAME, EXPECTED_CHAIN_ID } from "../lib/chain";
 import {
+  estimateChainNow,
   formatTime,
   isDeadlinePassed,
   safeExternalUrl,
@@ -108,6 +109,7 @@ export default function Assignments({
   readContract,
   assignments,
   submissions,
+  chainNow,
   wallet,
   roles,
   notify,
@@ -180,9 +182,18 @@ export default function Assignments({
       setError("截止时间格式不正确");
       return;
     }
-    if (deadlineTs && deadlineTs <= Math.floor(Date.now() / 1000)) {
-      setError("截止时间必须晚于当前时间");
-      return;
+    if (deadlineTs) {
+      let latestTimestamp = chainNow;
+      try {
+        const latestBlock = await readContract?.runner?.getBlock("latest");
+        latestTimestamp = Number(latestBlock?.timestamp) || latestTimestamp;
+      } catch {
+        // 读不到最新区块时退回最近一次刷新的链上时间
+      }
+      if (deadlineTs <= estimateChainNow(latestTimestamp)) {
+        setError("截止时间必须晚于链上当前时间");
+        return;
+      }
     }
 
     setCreating(true);
@@ -848,7 +859,7 @@ export default function Assignments({
             .sort((a, b) => b.id - a.id)
             .map((assignment) => {
               const count = submissionCounts.get(assignment.id) || 0;
-              const expired = isDeadlinePassed(assignment.deadline);
+              const expired = isDeadlinePassed(assignment.deadline, estimateChainNow(chainNow));
               const meta = assignmentMeta(assignment.id);
 
               return (

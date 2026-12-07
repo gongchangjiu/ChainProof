@@ -38,6 +38,7 @@ const EMPTY_DATA = {
   assignments: [],
   submissions: [],
   batches: [],
+  chainNow: 0,
   loading: true,
   error: ""
 };
@@ -88,12 +89,14 @@ export default function App() {
     async function load() {
       setData((previous) => ({ ...previous, loading: true, error: "" }));
       try {
-        const [statsRaw, assignmentsRaw, submissionsRaw, batchesRaw] = await Promise.all([
-          readContract.getStats(),
-          readContract.getAssignments(),
-          readContract.getAllSubmissions(),
-          readContract.getBatches()
-        ]);
+        const [statsRaw, assignmentsRaw, submissionsRaw, batchesRaw, latestBlock] =
+          await Promise.all([
+            readContract.getStats(),
+            readContract.getAssignments(),
+            readContract.getAllSubmissions(),
+            readContract.getBatches(),
+            readProvider.getBlock("latest")
+          ]);
 
         if (cancelled) return;
 
@@ -102,6 +105,7 @@ export default function App() {
           assignments: Array.from(assignmentsRaw).map(normalizeAssignment),
           submissions: Array.from(submissionsRaw).map(normalizeSubmission).filter(Boolean),
           batches: Array.from(batchesRaw).map(normalizeBatch),
+          chainNow: Number(latestBlock?.timestamp) || 0,
           loading: false,
           error: ""
         });
@@ -291,6 +295,7 @@ export default function App() {
               roles={roles}
               assignments={data.assignments}
               submissions={data.submissions}
+              chainNow={data.chainNow}
               selectedAssignmentId={selectedAssignmentId}
               onRefresh={refresh}
               notify={notify}
@@ -314,6 +319,7 @@ export default function App() {
               readContract={readContract}
               assignments={data.assignments}
               submissions={data.submissions}
+              chainNow={data.chainNow}
               wallet={wallet}
               roles={roles}
               notify={notify}

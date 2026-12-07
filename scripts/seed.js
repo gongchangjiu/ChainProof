@@ -89,11 +89,12 @@ async function main() {
       0
     )
   ).wait();
+  const overdueDeadline = (await latestTime()) + 3;
   await (
     await registry.createAssignment(
       "逾期演示 · 已截止作业",
       "区块链技术与应用",
-      now + 60
+      overdueDeadline
     )
   ).wait();
   console.log("作业创建完成");
@@ -115,10 +116,6 @@ async function main() {
     "https://caiyun.example.edu/works/1002"
   );
 
-  // 只推进几分钟，保证演示数据中的“逾期记录”成立，同时不影响正常提交测试。
-  await hre.network.provider.send("evm_increaseTime", [5 * 60]);
-  await hre.network.provider.send("evm_mine");
-
   await submitAs(
     student2,
     1,
@@ -126,6 +123,10 @@ async function main() {
     "区块链溯源方案设计_复制版.pdf",
     "https://caiyun.example.edu/works/1003"
   );
+
+  // 作业 #3 的截止时间只比创建时间晚 3 秒；等待过期后再提交，
+  // 逾期记录使用真实区块时间，链上时钟不会领先本机。
+  await new Promise((resolve) => setTimeout(resolve, 4000));
 
   await submitAs(
     student3,
