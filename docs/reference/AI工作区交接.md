@@ -1,6 +1,6 @@
 # ChainProof AI 工作区交接
 
-> 更新时间：2026-12-06  
+> 更新时间：2026-12-07  
 > 用途：切换到新 AI 工作区后，先读这份文件，避免重复排查和误改。
 
 ## 1. 目录与用途
@@ -9,22 +9,25 @@
 |---|---|
 | `D:\大学工作学习生活\课程学习\大三上\区块链技术\实验\创新创业实验\区块链创新作业\二\ChainProof` | **主工作区 / GitHub 仓库**，日常开发、启动演示、提交代码 |
 | `D:\大学工作学习生活\课程学习\大三上\区块链技术\实验\创新创业实验\区块链创新作业\二\WorkBuddy\ChainProof-v1.18-20261206` | **本地存档**，包含 `.env`、`backend/data` 等不发布内容与个人备份 |
-| `ChainProof\docs\reference` | 课程报告、原始模板、PDF 预览；现已随仓库提交（本交接文档也在此目录） |
+| `ChainProof\docs\reference` | 课程报告 .doc 与本交接文档；原始模板和预览 PDF 已不在仓库 |
 
 GitHub：
 
 - 远程：`https://github.com/gongchangjiu/ChainProof.git`
 - 分支：`master`
-- 当前提交：见 `git log -1`；2026-12-06 已将 `docs/reference` 课程报告与参考资料纳入仓库
+- 当前提交：见 `git log -1`；2026-12-07 完成多轮演示可靠性修复
 
 ## 2. 当前状态
 
-- 项目版本：v1.18
+- 项目版本：v1.19
 - 合约：`SubmissionRegistry.sol`，Hardhat 19 个测试全部通过
-- Go 后端：`go test ./...`、`go vet ./...` 通过
+- Go 后端：`go test ./...`、`go vet ./...` 通过（新增收据回读、日期时区边界用例）
 - 前端：`npm run build` 通过
 - 文档：`docs/00`–`docs/10`，答辩材料在 `docs/defense`
-- 课程报告：已插入图 1–图 4，图 5 仍需现场截图；PDF 预览 10 页
+- 演示可靠性：8545 占用 fail fast、配置路径兜底、Node 24 兼容、局域网访问提示
+- 权限与状态：角色与钱包地址绑定，切号先降权；统计/审计/批次请求按角色收口
+- 时间与数据：种子不再偏移链上时钟；导出与批次时间范围按 UTC 归一化
+- 课程报告：已插入图 1–图 5；图 5 当前是工作台总览截图（含 MetaMask 报错），需替换；仓库内暂无 PDF
 - `scripts/start-demo.js` 已修复 Node 24 下 `npm run demo` 的 libuv 断言，**不要回退这个修复**
 
 ## 3. 启动演示
@@ -85,8 +88,8 @@ go run ./cmd/server
 
 ## 6. 剩余任务
 
-1. 启动系统，截取图 5（提交成功回执 + 验证通过页面），插入课程报告。
-2. 图 5 插入后可重新导出 PDF；当前 PDF 在 `docs/reference/课程作业要求-区块链创新创业2-预览.pdf`。
+1. 替换图 5：用 S-02 提交成功回执 + S-03 验证通过页面拼图，避免 MetaMask 报错画面；根目录与 `docs/reference` 两份 .doc 需保持一致。
+2. 如课程要求提交 PDF，换图后重新导出；当前仓库内没有 PDF。
 3. 如果继续修改代码或文档，完成后同步：
    - GitHub：`git add .; git commit; git push`
    - WorkBuddy：新建一个带日期的存档目录，保留旧存档

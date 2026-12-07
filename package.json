@@ -26,5 +26,22 @@
     "hardhat": "^2.22.17",
     "solc": "^0.8.24",
     "vite": "^5.4.11"
-  }
+  },
+  "main": "hardhat.config.js",
+  "directories": {
+    "doc": "docs",
+    "test": "test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gongchangjiu/ChainProof.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/gongchangjiu/ChainProof/issues"
+  },
+  "homepage": "https://github.com/gongchangjiu/ChainProof#readme"
 }
