@@ -1,6 +1,7 @@
 package config
 
 import (
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -38,32 +39,24 @@ type Config struct {
 
 func Load() Config {
 	cwd, _ := os.Getwd()
+	baseDir := resolveBaseDir(cwd)
 
-	abiPath := env("CONTRACT_ABI_PATH", "../src/deployment.json")
-	// 兼容从仓库根目录启动：backend/ 与 src/ 同级。
-	if _, err := os.Stat(abiPath); err != nil {
-		alt := filepath.Join(cwd, "src", "deployment.json")
-		if _, statErr := os.Stat(alt); statErr == nil {
-			abiPath = alt
-		}
-	}
-
-	return Config{
+	cfg := Config{
 		Env:               env("APP_ENV", "dev"),
 		HTTPPort:          env("HTTP_PORT", "8080"),
-		DatabaseDSN:       env("DATABASE_URL", "./data/chainproof.db"),
+		DatabaseDSN:       resolvePath(baseDir, env("DATABASE_URL", "./data/chainproof.db")),
 		ChainRPCURL:       env("CHAIN_RPC_URL", "http://127.0.0.1:8545"),
 		ChainID:           envInt64("CHAIN_ID", 31337),
 		ContractAddress:   env("CONTRACT_ADDRESS", ""),
-		ContractABIPath:   abiPath,
+		ContractABIPath:   resolvePath(baseDir, env("CONTRACT_ABI_PATH", "../src/deployment.json")),
 		JWTSecret:         env("JWT_SECRET", "dev-secret-change-me"),
 		JWTExpiry:         envDuration("JWT_EXPIRY", 2*time.Hour),
-		UploadDir:         env("UPLOAD_DIR", "./data/uploads"),
+		UploadDir:         resolvePath(baseDir, env("UPLOAD_DIR", "./data/uploads")),
 		MaxUploadBytes:    envInt64("MAX_UPLOAD_MB", 50) * 1024 * 1024,
 		CORSOrigins:       splitCSV(env("CORS_ORIGINS", "http://127.0.0.1:5173")),
 		IndexerEnabled:    envBool("INDEXER_ENABLED", true),
 		IndexerInterval:   envDuration("INDEXER_INTERVAL", 3*time.Second),
-		WebDir:            env("WEB_DIR", "../dist"),
+		WebDir:            resolvePath(baseDir, env("WEB_DIR", "../dist")),
 		WebEnabled:        envBool("WEB_ENABLED", true),
 		RedisAddr:         env("REDIS_ADDR", ""),
 		RedisPassword:     env("REDIS_PASSWORD", ""),
@@ -71,6 +64,37 @@ func Load() Config {
 		BootstrapTeacher:  env("BOOTSTRAP_TEACHER_ADDRESS", ""),
 		BootstrapStudents: splitCSV(env("BOOTSTRAP_STUDENT_ADDRESSES", "")),
 	}
+	log.Printf(
+		"config: base=%s database=%s web=%s upload=%s abi=%s",
+		baseDir, cfg.DatabaseDSN, cfg.WebDir, cfg.UploadDir, cfg.ContractABIPath,
+	)
+	return cfg
+}
+
+// resolveBaseDir 确定相对路径的基准目录：在 backend/ 下启动时就是当前目录，
+// 在仓库根或更深子目录启动时，向上查找含 backend/go.mod 的仓库根并返回 backend/。
+func resolveBaseDir(cwd string) string {
+	if _, err := os.Stat(filepath.Join(cwd, "go.mod")); err == nil {
+		return cwd
+	}
+	for dir := cwd; ; {
+		backendDir := filepath.Join(dir, "backend")
+		if _, err := os.Stat(filepath.Join(backendDir, "go.mod")); err == nil {
+			return backendDir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return cwd
+		}
+		dir = parent
+	}
+}
+
+func resolvePath(baseDir, value string) string {
+	if value == "" || filepath.IsAbs(value) || value == ":memory:" || strings.HasPrefix(value, "file:") {
+		return value
+	}
+	return filepath.Clean(filepath.Join(baseDir, value))
 }
 
 func env(key, fallback string) string {

@@ -50,6 +50,11 @@ func main() {
 	} else {
 		if strings.TrimSpace(cfg.ContractAddress) == "" {
 			cfg.ContractAddress = deployment.Address
+		} else if !strings.EqualFold(cfg.ContractAddress, deployment.Address) {
+			log.Printf(
+				"warning: CONTRACT_ADDRESS=%s 与 %s 中的地址 %s 不一致；前端始终使用 deployment.json，后端请确认没有连错合约",
+				cfg.ContractAddress, cfg.ContractABIPath, deployment.Address,
+			)
 		}
 		client, clientErr := chain.NewClient(cfg.ChainRPCURL, cfg.ContractAddress, deployment.ABI)
 		if clientErr != nil {

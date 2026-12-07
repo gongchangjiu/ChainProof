@@ -3035,3 +3035,19 @@ pre {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* =========================================================
+   非安全上下文提示（局域网 IP 访问时 crypto.subtle 不可用）
+   ========================================================= */
+
+.insecure-banner {
+  position: sticky;
+  top: 0;
+  z-index: 2000;
+  padding: 10px 18px;
+  background: var(--danger);
+  color: #ffffff;
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: center;
+}

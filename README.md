@@ -122,6 +122,8 @@ npm run demo
 
 该命令会启动 Hardhat 本地链并保持运行，随后依次执行合约部署、演示数据写入和前端构建。**此终端不要关闭**。
 
+脚本启动前会检查 8545：如果已有旧的 Hardhat 节点在运行，会立即报错退出，避免连到旧链并重复部署。先结束旧节点再重试。
+
 ### 3. 启动后端
 
 另开一个 PowerShell 窗口：
@@ -132,7 +134,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 go run ./cmd/server
 ```
 
-> 必须在 `backend/` 目录下启动，后端才能正确读取 `.env`、`data/` 和 `../dist/`。
+> 推荐在 `backend/` 目录下启动。相对路径会以 `backend/` 为基准解析，启动日志会打印 `.env`、数据库、`dist` 与 `deployment.json` 实际使用的路径，可据此确认是否找对文件。
 
 ### 4. 打开系统
 
@@ -141,6 +143,8 @@ go run ./cmd/server
 ```text
 http://127.0.0.1:8080
 ```
+
+本机演示只支持 `127.0.0.1` 或 `localhost`。用局域网 IP（如 `http://192.168.x.x:8080`）打开时属于非安全上下文，浏览器不提供 `crypto.subtle`，无法计算文件哈希，页面顶部会显示红色提示。
 
 ### 5. 配置 MetaMask
 

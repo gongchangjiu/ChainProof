@@ -11,7 +11,9 @@ const path = require("path");
 
 const root = path.resolve(__dirname, "..");
 const isWindows = process.platform === "win32";
+const rpcUrl = "http://127.0.0.1:8545";
 let nodeProcess = null;
+let stopping = false;
 
 function log(message) {
   console.log(`[demo] ${message}`);
@@ -37,6 +39,36 @@ function runNpmScript(script, label) {
   }
 }
 
+function isConnectionRefused(error) {
+  const cause = error && error.cause;
+  const codes = [cause && cause.code];
+  if (cause && Array.isArray(cause.errors)) {
+    codes.push(...cause.errors.map((item) => item && item.code));
+  }
+  return codes.includes("ECONNREFUSED");
+}
+
+// 8545 已有监听时直接失败：否则新节点会静默退出，脚本继续连旧链并二次部署。
+async function assertPortFree(url) {
+  try {
+    await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+      signal: AbortSignal.timeout(2000)
+    });
+  } catch (error) {
+    if (isConnectionRefused(error)) {
+      return; // 端口无人监听
+    }
+    throw new Error(
+      `检查 ${url} 失败（${(error.cause && error.cause.code) || error.message}），` +
+        "无法确认 8545 是否被占用，请先排查端口"
+    );
+  }
+  throw new Error("8545 已被占用：请先结束旧 Hardhat 节点（或换端口），避免连到旧链并重复部署");
+}
+
 async function waitForRpc(url, timeoutMs = 90000) {
   const startedAt = Date.now();
   while (Date.now() - startedAt < timeoutMs) {
@@ -60,7 +92,25 @@ async function waitForRpc(url, timeoutMs = 90000) {
   throw new Error("等待本地链启动超时，请检查 8545 端口是否被占用");
 }
 
+function startNode() {
+  // 与 runNpmScript 同理：直接由当前 Node 执行 Hardhat CLI，避免 Windows 下 shell 差异。
+  try {
+    const hardhatCli = require.resolve("hardhat/internal/cli/cli.js");
+    return spawn(process.execPath, [hardhatCli, "node"], {
+      cwd: root,
+      stdio: "inherit"
+    });
+  } catch {
+    return spawn("npx", ["hardhat", "node"], {
+      cwd: root,
+      stdio: "inherit",
+      shell: isWindows
+    });
+  }
+}
+
 function stopNode() {
+  stopping = true;
   if (!nodeProcess) return;
   const pid = nodeProcess.pid;
   nodeProcess = null;
@@ -84,15 +134,32 @@ async function main() {
     return;
   }
 
-  log("启动 Hardhat 本地链（此窗口保持运行，Ctrl+C 停止）...");
-  nodeProcess = spawn("npx", ["hardhat", "node"], {
-    cwd: root,
-    stdio: "inherit",
-    shell: isWindows
-  });
+  log("检查 8545 端口...");
+  try {
+    await assertPortFree(rpcUrl);
+  } catch (error) {
+    console.error(`[demo] ${error.message}`);
+    process.exit(1);
+  }
 
   try {
-    await waitForRpc("http://127.0.0.1:8545");
+    log("启动 Hardhat 本地链（此窗口保持运行，Ctrl+C 停止）...");
+    nodeProcess = startNode();
+    nodeProcess.once("error", (error) => {
+      if (stopping) return;
+      console.error(`[demo] 无法启动 hardhat node：${error.message}`);
+      process.exit(1);
+    });
+    nodeProcess.once("exit", (code, signal) => {
+      if (stopping) return;
+      nodeProcess = null;
+      console.error(
+        `[demo] hardhat node 意外退出（code=${code}, signal=${signal || "-"}），已停止后续部署`
+      );
+      process.exit(1);
+    });
+
+    await waitForRpc(rpcUrl);
     log("本地链已就绪：http://127.0.0.1:8545");
 
     runNpmScript("deploy:local", "部署合约...");
