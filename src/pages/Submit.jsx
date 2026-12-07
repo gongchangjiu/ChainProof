@@ -498,7 +498,12 @@ export default function Submit({
             >
               <input
                 type="file"
-                onChange={(event) => acceptFile(event.target.files?.[0])}
+                onChange={(event) => {
+                  const next = event.target.files?.[0];
+                  // 清空 value，允许重复选择同一路径（文件内容可能已改）。
+                  event.target.value = "";
+                  acceptFile(next);
+                }}
                 hidden
               />
               <span className="dropzone-icon">
