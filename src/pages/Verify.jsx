@@ -13,6 +13,7 @@ function assignmentTitle(assignments, id) {
 export default function Verify({ readContract, assignments, submissions, notify }) {
   const [hashInput, setHashInput] = useState("");
   const [file, setFile] = useState(null);
+  const [source, setSource] = useState(null); // "file" | "hash"，决定结果区文案
   const [hashing, setHashing] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -54,14 +55,21 @@ export default function Verify({ readContract, assignments, submissions, notify 
     }
   }
 
-  async function handleFile(nextFile) {
-    if (!nextFile) return;
-    const requestId = ++verifyRequestRef.current;
-    setFile(nextFile);
+  function resetResult() {
     setSearched(false);
     setFirstRecord(null);
     setMatchedRecords([]);
     setError("");
+    // 取消旧请求时清掉 loading，避免哈希失败等提前退出把转圈留在页面上。
+    setVerifying(false);
+  }
+
+  async function handleFile(nextFile) {
+    if (!nextFile) return;
+    const requestId = ++verifyRequestRef.current;
+    setFile(nextFile);
+    setSource("file");
+    resetResult();
     setHashing(true);
 
     try {
@@ -87,6 +95,10 @@ export default function Verify({ readContract, assignments, submissions, notify 
       return;
     }
     const requestId = ++verifyRequestRef.current;
+    // 手动查询与已选文件无关，必须清掉旧文件，避免结果区被旧文件“背书”。
+    setFile(null);
+    setSource("hash");
+    resetResult();
     runVerify(value, requestId);
   }
 
@@ -115,11 +127,19 @@ export default function Verify({ readContract, assignments, submissions, notify 
               handleFile(event.dataTransfer.files?.[0]);
             }}
           >
-            <input type="file" onChange={(event) => handleFile(event.target.files?.[0])} hidden />
+            <input
+              type="file"
+              onChange={(event) => {
+                handleFile(event.target.files?.[0]);
+                // 清空 value，保证再次选择同一个文件也能触发验证。
+                event.target.value = "";
+              }}
+              hidden
+            />
             <span className="dropzone-icon">
               <Icon name="shield" size={26} />
             </span>
-            <strong>{file ? file.name : "拖拽或选择要验证的文件"}</strong>
+            <strong>{file ? file.name : "未选择文件：拖拽或点击选择"}</strong>
             <span className="muted">
               {hashing ? "正在计算哈希并查询链上记录…" : "文件不会上传，只在浏览器本地计算"}
             </span>
@@ -187,10 +207,10 @@ export default function Verify({ readContract, assignments, submissions, notify 
                   链上记录存在
                 </span>
                 <h2>
-                  {file ? "验证通过，内容与存证哈希一致" : "链上存在该哈希的记录"}
+                  {source === "file" ? "验证通过，内容与存证哈希一致" : "链上存在该哈希的记录"}
                 </h2>
                 <p>
-                  {file
+                  {source === "file"
                     ? "该文件在区块时间 "
                     : "该哈希在区块时间 "}
                   {formatTime(firstRecord.timestamp)} 已被提交，
@@ -255,7 +275,7 @@ export default function Verify({ readContract, assignments, submissions, notify 
               <div className="card-head">
                 <div>
                   <h2>相同哈希的提交记录</h2>
-                  <p>共 {matchedRecords.length} 条，最早一条是优先权证据</p>
+                  <p>共 {matchedRecords.length} 条，最早一条是优先权证据；重复列表来自本地索引，刷新页面或重新查询后更新</p>
                 </div>
               </div>
               <div className="table-wrap">
