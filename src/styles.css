@@ -1133,6 +1133,11 @@ pre {
   color: var(--info);
 }
 
+.toast-warning .toast-icon {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
 .toast-message {
   flex: 1;
   font-size: 13px;
@@ -1505,6 +1510,16 @@ pre {
 .tone-amber {
   background: var(--warning-soft);
   color: var(--warning);
+}
+
+.tone-emerald {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.tone-rose {
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .stat-label {

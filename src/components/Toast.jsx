@@ -3,6 +3,7 @@ import Icon from "./Icon";
 const ICONS = {
   success: "check",
   error: "alert",
+  warning: "alert",
   info: "clock"
 };
 

@@ -6,11 +6,16 @@ import { CHAIN_NAME, CONTRACT_ADDRESS, EXPECTED_CHAIN_ID } from "../lib/chain";
 import { formatTime, shortAddress, shortHash } from "../lib/format";
 import { buildMerkleTree, getProof, submissionLeaf } from "../lib/merkle";
 
-const STORAGE_KEY = "chainproof_batch_manifests_v1";
+const STORAGE_KEY_PREFIX = "chainproof_batch_manifests_v1";
 
-function loadManifests() {
+// 本地清单按钱包地址隔离，避免切换账号后看到别人的批次清单。
+function storageKey(account) {
+  return `${STORAGE_KEY_PREFIX}:${String(account || "").toLowerCase()}`;
+}
+
+function loadManifests(account) {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey(account));
     const list = raw ? JSON.parse(raw) : [];
     if (!Array.isArray(list)) return [];
     return list.filter(
@@ -25,21 +30,21 @@ function loadManifests() {
   }
 }
 
-function saveManifests(list) {
+function saveManifests(account, list) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    localStorage.setItem(storageKey(account), JSON.stringify(list));
   } catch {
     // 配额不足时仍保留内存中的清单，避免把已成功的链上锚定误报为失败
   }
   return list;
 }
 
-function saveManifest(manifest) {
-  const list = loadManifests().filter(
+function saveManifest(account, manifest) {
+  const list = loadManifests(account).filter(
     (item) => Number(item.batchId) !== Number(manifest.batchId)
   );
   list.unshift(manifest);
-  return saveManifests(list);
+  return saveManifests(account, list);
 }
 
 export default function Batches({
@@ -52,11 +57,16 @@ export default function Batches({
   notify,
   onRefresh
 }) {
-  const [manifests, setManifests] = useState(() => loadManifests());
+  const account = wallet?.account;
+  const [manifests, setManifests] = useState([]);
   const [anchoring, setAnchoring] = useState(false);
   const [verifyingId, setVerifyingId] = useState(null);
   const [verification, setVerification] = useState(null);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    setManifests(loadManifests(account));
+  }, [account]);
 
   useEffect(() => {
     let cancelled = false;
@@ -66,7 +76,7 @@ export default function Batches({
       try {
         const serverManifests = await fetchServerManifests(wallet);
         if (cancelled || serverManifests.length === 0) return;
-        let merged = loadManifests();
+        let merged = loadManifests(account);
         for (const manifest of serverManifests) {
           const existing = merged.find(
             (item) => Number(item.batchId) === Number(manifest.batchId)
@@ -80,7 +90,7 @@ export default function Batches({
                 chainId: manifest.chainId || existing.chainId
               }
             : manifest;
-          merged = saveManifest(next);
+          merged = saveManifest(account, next);
         }
         setManifests(merged);
       } catch (loadError) {
@@ -107,9 +117,9 @@ export default function Batches({
         );
       });
       if (valid.length === previous.length) return previous;
-      return saveManifests(valid);
+      return saveManifests(account, valid);
     });
-  }, [batches]);
+  }, [batches, account]);
 
   const manifestByBatch = new Map(manifests.map((item) => [Number(item.batchId), item]));
   const latestBatch = batches.length
@@ -203,7 +213,7 @@ export default function Batches({
         entries
       };
 
-      setManifests(saveManifest(manifest));
+      setManifests(saveManifest(account, manifest));
       setVerification(null);
       try {
         await confirmBatchOnServer(wallet, manifest);
@@ -345,7 +355,7 @@ export default function Batches({
       }))
     };
 
-    setManifests(saveManifest(manifest));
+    setManifests(saveManifest(account, manifest));
     notify(
       txHash
         ? `批次 #${batch.id} 清单已重建，可同步到后端`
@@ -380,7 +390,7 @@ export default function Batches({
         throw new Error("清单 root 与链上批次不一致，可能来自旧链或已被篡改");
       }
 
-      setManifests(saveManifest(parsed));
+      setManifests(saveManifest(account, parsed));
       notify("批次清单已导入", "success");
     } catch (uploadError) {
       notify(uploadError?.message || "清单格式不正确", "error");
@@ -553,7 +563,7 @@ export default function Batches({
                         从链上重建清单
                       </button>
                     ) : null}
-                    {manifest?.txHash ? (
+                    {manifest?.txHash && roles?.teacher ? (
                       <button
                         type="button"
                         className="btn btn-ghost sm"

@@ -193,7 +193,7 @@ export default function Stats({ wallet, roles, notify }) {
         <div className="card-head">
           <div>
             <h2>统计总览</h2>
-            <p>数据来自后端索引表；链上统计来自合约 `getStats`。</p>
+            <p>数据来自后端索引表；链上统计来自合约 <code>getStats</code>。</p>
           </div>
           <div className="badge-row">
             <Badge tone="success">教师权限</Badge>
