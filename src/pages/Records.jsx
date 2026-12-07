@@ -157,17 +157,25 @@ export default function Records({ submissions, assignments, wallet, roles, notif
     setJsonBusy(true);
     try {
       let source = "backend";
+      let merkleUnavailableReason = "";
       let receipt;
       try {
         receipt = await fetchReceiptForChainSubmission(wallet, item.id);
-      } catch {
+      } catch (error) {
+        if (error?.status === 403) {
+          notify("无权导出他人的存证收据", "error");
+          return;
+        }
         source = "chain";
+        merkleUnavailableReason =
+          error?.status === 404 ? "index-pending" : "backend-unavailable";
         receipt = {
           submission: item,
           assignment:
             assignments.find((entry) => entry.id === Number(item.assignmentId)) || null,
           merkle: null,
           hasMerkle: false,
+          merkleUnavailableReason,
           issuedAt: new Date().toISOString()
         };
       }
@@ -190,12 +198,13 @@ export default function Records({ submissions, assignments, wallet, roles, notif
       link.click();
       URL.revokeObjectURL(url);
 
-      notify(
-        source === "backend"
-          ? "JSON 证据包已下载"
-          : "后端不可用，已使用链上数据生成本地 JSON",
-        source === "backend" ? "success" : "warning"
-      );
+      if (source === "backend") {
+        notify("JSON 证据包已下载", "success");
+      } else if (merkleUnavailableReason === "index-pending") {
+        notify("索引尚未同步，已用链上数据生成本地收据（不含 Merkle）", "warning");
+      } else {
+        notify("后端不可用，已用链上数据生成本地收据（不含 Merkle）", "warning");
+      }
     } catch (error) {
       notify(error?.message || "导出 JSON 失败", "error");
     } finally {

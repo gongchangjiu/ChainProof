@@ -918,6 +918,76 @@ func TestReceiptByChainSubmissionID(t *testing.T) {
 	}
 }
 
+// stubChainReader 只实现收据回读需要的 SubmissionByID，其余方法由 nil 接口兜底。
+type stubChainReader struct {
+	chain.Reader
+	submission *chain.Submission
+}
+
+func (s stubChainReader) SubmissionByID(_ context.Context, _ uint64) (*chain.Submission, error) {
+	return s.submission, nil
+}
+
+func TestReceiptByChainSubmissionIDFallsBackToChain(t *testing.T) {
+	teacherKey, _ := crypto.GenerateKey()
+	teacherAddress := crypto.PubkeyToAddress(teacherKey.PublicKey).Hex()
+	server, _, _ := newTestServer(t, teacherAddress)
+	router := server.Router()
+	teacherToken := loginForTest(t, router, teacherKey)
+
+	studentKey, _ := crypto.GenerateKey()
+	studentAddress := crypto.PubkeyToAddress(studentKey.PublicKey).Hex()
+	studentToken := loginForTest(t, router, studentKey)
+
+	otherKey, _ := crypto.GenerateKey()
+	otherToken := loginForTest(t, router, otherKey)
+
+	onChain := &chain.Submission{
+		ID:           42,
+		AssignmentID: 1,
+		Submitter:    studentAddress,
+		FileHash:     "0x" + strings.Repeat("cd", 32),
+		FileName:     "pending.txt",
+		Timestamp:    uint64(time.Now().Unix()),
+	}
+	server.chain = stubChainReader{submission: onChain}
+
+	response := performJSON(t, router, http.MethodGet, "/api/v1/chain-submissions/42/receipt", nil, studentToken)
+	if response.Code != http.StatusOK {
+		t.Fatalf("student receipt status = %d body=%s", response.Code, response.Body.String())
+	}
+	var receipt struct {
+		Submission model.Submission `json:"submission"`
+		HasMerkle  bool             `json:"hasMerkle"`
+	}
+	envelope := decodeEnvelope(t, response)
+	if err := json.Unmarshal(envelope.Data, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Submission.ChainSubmissionID != 42 ||
+		receipt.Submission.FileHash != onChain.FileHash ||
+		receipt.HasMerkle {
+		t.Fatalf("unexpected receipt: %+v", receipt)
+	}
+
+	// 兜底不能吞掉 403：别人仍未索引的链上记录依旧无权导出。
+	blocked := performJSON(t, router, http.MethodGet, "/api/v1/chain-submissions/42/receipt", nil, otherToken)
+	if blocked.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for other student, got %d body=%s", blocked.Code, blocked.Body.String())
+	}
+
+	teacherView := performJSON(t, router, http.MethodGet, "/api/v1/chain-submissions/42/receipt", nil, teacherToken)
+	if teacherView.Code != http.StatusOK {
+		t.Fatalf("teacher receipt status = %d body=%s", teacherView.Code, teacherView.Body.String())
+	}
+
+	server.chain = stubChainReader{}
+	missing := performJSON(t, router, http.MethodGet, "/api/v1/chain-submissions/99/receipt", nil, studentToken)
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for missing chain submission, got %d body=%s", missing.Code, missing.Body.String())
+	}
+}
+
 func TestPrepareBatchWithTimeRange(t *testing.T) {
 	teacherKey, _ := crypto.GenerateKey()
 	teacherAddress := crypto.PubkeyToAddress(teacherKey.PublicKey).Hex()

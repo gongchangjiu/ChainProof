@@ -225,18 +225,77 @@ func (s *Server) submissionReceiptByChainID(c *gin.Context) {
 		return
 	}
 
-	var submission model.Submission
-	if err := s.db.Where("chain_submission_id = ?", chainID).First(&submission).Error; err != nil {
-		fail(c, http.StatusNotFound, 40401, "提交记录不存在")
-		return
-	}
-
 	user, _ := currentUser(c)
-	if submission.UserID != user.ID && user.Role != "teacher" && user.Role != "admin" {
+	var submission model.Submission
+	err = s.db.Where("chain_submission_id = ?", chainID).First(&submission).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// 索引器每 3 秒轮询一次；刚提交的记录可能还没有本地索引，回读链上再返回收据。
+		pending, ok := s.lookupChainSubmission(c, chainID, user)
+		if !ok {
+			return
+		}
+		submission = pending
+	} else if err != nil {
+		fail(c, http.StatusInternalServerError, 50001, "查询提交记录失败")
+		return
+	} else if submission.UserID != user.ID && user.Role != "teacher" && user.Role != "admin" {
 		fail(c, http.StatusForbidden, 40301, "无权查看该记录")
 		return
 	}
 	s.respondSubmissionReceipt(c, submission)
+}
+
+// lookupChainSubmission 在本地索引缺失时回读链上提交；先校验归属，避免兜底吞掉 403。
+func (s *Server) lookupChainSubmission(c *gin.Context, chainID uint64, viewer model.User) (model.Submission, bool) {
+	if s.chain == nil {
+		fail(c, http.StatusNotFound, 40401, "提交记录不存在")
+		return model.Submission{}, false
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancel()
+	onChain, err := s.chain.SubmissionByID(ctx, chainID)
+	if err != nil {
+		fail(c, http.StatusBadGateway, 50201, "读取链上提交失败: "+err.Error())
+		return model.Submission{}, false
+	}
+	if onChain == nil {
+		fail(c, http.StatusNotFound, 40401, "链上不存在该提交")
+		return model.Submission{}, false
+	}
+	if !strings.EqualFold(onChain.Submitter, viewer.WalletAddress) &&
+		viewer.Role != "teacher" && viewer.Role != "admin" {
+		fail(c, http.StatusForbidden, 40301, "无权查看该记录")
+		return model.Submission{}, false
+	}
+
+	submission := model.Submission{
+		ChainSubmissionID: onChain.ID,
+		ChainAssignmentID: onChain.AssignmentID,
+		Submitter:         onChain.Submitter,
+		FileHash:          onChain.FileHash,
+		FileName:          onChain.FileName,
+		URI:               onChain.URI,
+		BlockNumber:       onChain.BlockNumber,
+		BlockTime:         onChain.BlockTime,
+		Late:              onChain.Late,
+		Duplicate:         onChain.Duplicate,
+	}
+	if submission.BlockTime.IsZero() {
+		submission.BlockTime = time.Unix(int64(onChain.Timestamp), 0)
+	}
+
+	var assignment model.Assignment
+	if err := s.db.Where("chain_assignment_id = ?", onChain.AssignmentID).First(&assignment).Error; err == nil {
+		submission.AssignmentID = assignment.ID
+	}
+	var owner model.User
+	if err := s.db.Where("wallet_address = ?", common.HexToAddress(onChain.Submitter).Hex()).First(&owner).Error; err == nil {
+		submission.UserID = owner.ID
+	} else if strings.EqualFold(onChain.Submitter, viewer.WalletAddress) {
+		submission.UserID = viewer.ID
+	}
+	return submission, true
 }
 
 func (s *Server) respondSubmissionReceipt(c *gin.Context, submission model.Submission) {
