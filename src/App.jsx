@@ -43,10 +43,13 @@ const EMPTY_DATA = {
   error: ""
 };
 
+const TEACHER_ONLY_TABS = new Set(["stats", "audit"]);
+
 export default function App() {
   const [tab, setTab] = useState("dashboard");
   const [wallet, setWallet] = useState(null);
   const [roles, setRoles] = useState({ teacher: false, student: false });
+  const [rolesFor, setRolesFor] = useState("");
   const [data, setData] = useState(EMPTY_DATA);
   const [refreshTick, setRefreshTick] = useState(0);
   const [toast, setToast] = useState(null);
@@ -128,9 +131,11 @@ export default function App() {
   useEffect(() => {
     if (!readContract || !wallet?.account) {
       setRoles({ teacher: false, student: false });
+      setRolesFor("");
       return undefined;
     }
 
+    const account = wallet.account;
     let cancelled = false;
 
     async function loadRoles() {
@@ -141,9 +146,15 @@ export default function App() {
           readContract.hasRole(teacherRole, wallet.account),
           readContract.hasRole(studentRole, wallet.account)
         ]);
-        if (!cancelled) setRoles({ teacher, student });
+        if (!cancelled) {
+          setRoles({ teacher, student });
+          setRolesFor(account);
+        }
       } catch {
-        if (!cancelled) setRoles({ teacher: false, student: false });
+        if (!cancelled) {
+          setRoles({ teacher: false, student: false });
+          setRolesFor(account);
+        }
       }
     }
 
@@ -152,6 +163,19 @@ export default function App() {
       cancelled = true;
     };
   }, [readContract, wallet?.account, refreshTick]);
+
+  // 角色以地址为键：切号后的第一帧不匹配，立即降为无角色。
+  const accountKey = String(wallet?.account || "").toLowerCase();
+  const effectiveRoles =
+    rolesFor && accountKey && rolesFor.toLowerCase() === accountKey
+      ? roles
+      : { teacher: false, student: false };
+
+  useEffect(() => {
+    if (TEACHER_ONLY_TABS.has(tab) && !effectiveRoles.teacher) {
+      setTab("dashboard");
+    }
+  }, [tab, effectiveRoles.teacher]);
 
   const refreshWallet = useCallback(
     async (request = false) => {
@@ -174,7 +198,12 @@ export default function App() {
     refreshWallet(false);
 
     const handleAccounts = () => {
-      if (!manualDisconnectRef.current) refreshWallet(false);
+      if (manualDisconnectRef.current) return;
+      // 切号瞬间先降权并离开教师页，避免子页面用旧角色发请求。
+      setRoles({ teacher: false, student: false });
+      setRolesFor("");
+      setTab((current) => (TEACHER_ONLY_TABS.has(current) ? "dashboard" : current));
+      refreshWallet(false);
     };
     const handleChain = () => {
       if (!manualDisconnectRef.current) refreshWallet(false);
@@ -236,7 +265,7 @@ export default function App() {
         onChange={handleTabChange}
         stats={data.stats}
         wallet={wallet}
-        roles={roles}
+        roles={effectiveRoles}
         wrongNetwork={wrongNetwork}
       />
 
@@ -244,7 +273,7 @@ export default function App() {
         <Topbar
           tab={tab}
           wallet={wallet}
-          roles={roles}
+          roles={effectiveRoles}
           wrongNetwork={wrongNetwork}
           onConnect={handleConnect}
           onSwitch={handleSwitchChain}
@@ -277,14 +306,14 @@ export default function App() {
             <Dashboard
               data={data}
               wallet={wallet}
-              roles={roles}
+              roles={effectiveRoles}
               onNavigate={handleTabChange}
               onGoSubmit={handleGoSubmit}
             />
           ) : null}
 
           {tab === "profile" ? (
-            <Profile wallet={wallet} roles={roles} notify={notify} />
+            <Profile wallet={wallet} roles={effectiveRoles} notify={notify} />
           ) : null}
 
           {tab === "submit" ? (
@@ -292,7 +321,7 @@ export default function App() {
               contract={writeContract}
               readContract={readContract}
               wallet={wallet}
-              roles={roles}
+              roles={effectiveRoles}
               assignments={data.assignments}
               submissions={data.submissions}
               chainNow={data.chainNow}
@@ -321,7 +350,7 @@ export default function App() {
               submissions={data.submissions}
               chainNow={data.chainNow}
               wallet={wallet}
-              roles={roles}
+              roles={effectiveRoles}
               notify={notify}
               onRefresh={refresh}
               onGoSubmit={handleGoSubmit}
@@ -329,7 +358,7 @@ export default function App() {
           ) : null}
 
           {tab === "courses" ? (
-            <Courses wallet={wallet} roles={roles} notify={notify} />
+            <Courses wallet={wallet} roles={effectiveRoles} notify={notify} />
           ) : null}
 
           {tab === "batches" ? (
@@ -339,7 +368,7 @@ export default function App() {
               submissions={data.submissions}
               batches={data.batches}
               wallet={wallet}
-              roles={roles}
+              roles={effectiveRoles}
               notify={notify}
               onRefresh={refresh}
             />
@@ -354,27 +383,27 @@ export default function App() {
               submissions={data.submissions}
               assignments={data.assignments}
               wallet={wallet}
-              roles={roles}
+              roles={effectiveRoles}
               notify={notify}
             />
           ) : null}
 
           {tab === "files" ? (
-            <Files wallet={wallet} roles={roles} notify={notify} />
+            <Files wallet={wallet} roles={effectiveRoles} notify={notify} />
           ) : null}
 
           {tab === "appeals" ? (
             <Appeals
               wallet={wallet}
-              roles={roles}
+              roles={effectiveRoles}
               submissions={data.submissions}
               notify={notify}
             />
           ) : null}
 
-          {tab === "stats" ? <Stats wallet={wallet} roles={roles} notify={notify} /> : null}
+          {tab === "stats" ? <Stats wallet={wallet} roles={effectiveRoles} notify={notify} /> : null}
 
-          {tab === "audit" ? <AuditLogs wallet={wallet} roles={roles} /> : null}
+          {tab === "audit" ? <AuditLogs wallet={wallet} roles={effectiveRoles} /> : null}
         </main>
       </div>
 

@@ -357,18 +357,14 @@ export default function Assignments({
     let cancelled = false;
 
     async function loadBackendMeta() {
-      try {
-        const list = await fetchAssignmentsOnServer(wallet);
-        if (!cancelled) setServerAssignments(Array.isArray(list) ? list : []);
-      } catch {
-        // 后端不可用时仅隐藏补充信息，不影响链上作业操作
-      }
-      try {
-        const courseList = await fetchCourses(wallet);
-        if (!cancelled) setCourses(Array.isArray(courseList) ? courseList : []);
-      } catch {
-        // ignore
-      }
+      // 并发发起，共享 ensureApiLogin 的 single-flight，拒签时只弹一次。
+      const [list, courseList] = await Promise.all([
+        fetchAssignmentsOnServer(wallet).catch(() => []),
+        fetchCourses(wallet).catch(() => [])
+      ]);
+      if (cancelled) return;
+      setServerAssignments(Array.isArray(list) ? list : []);
+      setCourses(Array.isArray(courseList) ? courseList : []);
     }
 
     loadBackendMeta();

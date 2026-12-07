@@ -66,6 +66,11 @@ export default function Submit({
     if (first) setAssignmentId(String(first.id));
   }, [assignments, assignmentId]);
 
+  // 切换钱包地址时清掉上一个账号的提交回执与归档信息。
+  useEffect(() => {
+    reset();
+  }, [wallet?.account]);
+
   async function acceptFile(nextFile) {
     if (!nextFile) return;
 

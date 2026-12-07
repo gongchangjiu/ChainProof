@@ -72,7 +72,7 @@ export default function Batches({
     let cancelled = false;
 
     async function loadServerManifests() {
-      if (!wallet) return;
+      if (!wallet || !roles?.teacher) return;
       try {
         const serverManifests = await fetchServerManifests(wallet);
         if (cancelled || serverManifests.length === 0) return;
@@ -102,7 +102,7 @@ export default function Batches({
     return () => {
       cancelled = true;
     };
-  }, [wallet]);
+  }, [wallet, roles?.teacher]);
 
   // 链重启或重新部署后，本地可能残留同一合约地址下的旧清单；root 不匹配时清理。
   useEffect(() => {

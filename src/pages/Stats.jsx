@@ -76,7 +76,7 @@ export default function Stats({ wallet, roles, notify }) {
   }, [wallet, roles?.teacher, refreshTick]);
 
   useEffect(() => {
-    if (!wallet || !assignmentId) {
+    if (!wallet || !roles?.teacher || !assignmentId) {
       setAssignmentStats(null);
       return undefined;
     }
@@ -101,10 +101,10 @@ export default function Stats({ wallet, roles, notify }) {
     return () => {
       cancelled = true;
     };
-  }, [wallet, assignmentId, notify]);
+  }, [wallet, roles?.teacher, assignmentId, notify]);
 
   useEffect(() => {
-    if (!wallet || !studentId) {
+    if (!wallet || !roles?.teacher || !studentId) {
       setStudentStats(null);
       return undefined;
     }
@@ -129,7 +129,7 @@ export default function Stats({ wallet, roles, notify }) {
     return () => {
       cancelled = true;
     };
-  }, [wallet, studentId, notify]);
+  }, [wallet, roles?.teacher, studentId, notify]);
 
   const selectedAssignment = useMemo(
     () => serverAssignments.find((item) => String(item.id) === String(assignmentId)),
