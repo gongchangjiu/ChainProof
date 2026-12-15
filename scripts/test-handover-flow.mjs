@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Contract, JsonRpcProvider } from 'ethers';
 import { deliveryDigest, pdfHash, proofRoot, verifyVersion } from '../src/lib/handover.mjs';
+import { verifyHandover } from '../src/lib/handover-verifier.mjs';
 
 const project = fileURLToPath(new URL('../', import.meta.url));
 const backend = join(project, 'backend');
@@ -165,6 +166,32 @@ try {
   assert.equal(credentials[0].receiverSignature, null);
   assert.equal(credentials[1].receiverSignature, receipt);
   console.log(`交付两版、签收 v2、登记批次、幂等确认、导出两份凭证：通过 · ${tx.hash}`);
+
+  await stop(app);
+  app = null;
+  await assert.rejects(fetch(`${apiURL}/health`, { signal: AbortSignal.timeout(1000) }));
+  const trust = { ...deployment, sender: sender.address, receiver: receiver.address };
+  const input = { pdf: revision, credential: credentials[1], trust, parentCredential: credentials[0], rpcUrl: rpcURL };
+  const correct = await verifyHandover(input);
+  assert.equal(correct.status, 'verified', JSON.stringify(correct));
+  assert.equal(correct.checks.parent.status, 'verified');
+  assert.equal((await verifyHandover({ ...input, pdf: original })).status, 'mismatch');
+  assert.equal((await verifyHandover({ ...input, pdf: Buffer.concat([revision, Buffer.from('x')]) })).status, 'mismatch');
+  assert.equal((await verifyHandover({ ...input, credential: { ...input.credential, title: '替换元数据' } })).checks.metadata.status, 'mismatch');
+  const output = {
+    'paper-v2.pdf': revision, 'v1.json': JSON.stringify(credentials[0]),
+    'v2.json': JSON.stringify(credentials[1]), 'trust.json': JSON.stringify(trust),
+  };
+  for (const [name, data] of Object.entries(output)) await writeFile(join(directory, name), data);
+  const rawReport = await run(process.execPath, [join(project, 'scripts', 'verify-handover.mjs'), join(directory, 'paper-v2.pdf'),
+    join(directory, 'v2.json'), join(directory, 'trust.json'), rpcURL, join(directory, 'v1.json')], { cwd: directory });
+  assert.equal(JSON.parse(rawReport).status, 'verified');
+  await stop(node);
+  node = null;
+  const unavailable = await verifyHandover(input);
+  assert.equal(unavailable.status, 'unavailable');
+  assert.equal(unavailable.checks.file.status, 'verified');
+  console.log('关闭主站后独立核验、父版、错配和篡改检测、RPC 停止后无法核验：通过');
 } catch (error) {
   if (app) console.error(app.output());
   throw error;

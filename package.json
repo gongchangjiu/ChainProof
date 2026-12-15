@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:verifier": "vite build --config verifier/vite.config.mjs",
+    "dev:verifier": "vite --config verifier/vite.config.mjs",
     "preview": "vite preview",
     "demo": "node scripts/start-demo.js",
     "chain": "hardhat node",
