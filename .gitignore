@@ -12,6 +12,7 @@ coverage/
 .env.*
 !.env.example
 backend/data/
+/handover-deployments/
 *.db
 *.db-wal
 *.db-shm

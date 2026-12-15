@@ -12,6 +12,7 @@
     "compile": "hardhat compile",
     "test": "hardhat test",
     "deploy:local": "hardhat run scripts/deploy.js --network localhost",
+    "deploy:handover": "hardhat run scripts/deploy-handover.js --network handoverLocal",
     "seed:local": "hardhat run scripts/seed.js --network localhost"
   },
   "dependencies": {
