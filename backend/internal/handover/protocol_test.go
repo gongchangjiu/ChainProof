@@ -18,7 +18,8 @@ func TestProtocolVectors(t *testing.T) {
 			Message                               Delivery
 			DeliveryDigest, ReceiptDigest         common.Hash
 			Commitment, Leaf                      common.Hash
-			SenderSignature, ReceiverSignature    hexutil.Bytes
+			SenderSignature                       hexutil.Bytes
+			ReceiverSignature                     *hexutil.Bytes
 			Proof                                 []common.Hash
 		}
 	}
@@ -41,7 +42,11 @@ func TestProtocolVectors(t *testing.T) {
 			if hash, err := MetadataHash(version.Title, version.ChangeNote); err != nil || hash != version.Message.MetadataHash {
 				t.Fatalf("metadata hash differs from fixture: %v", err)
 			}
-			result, err := VerifyVersion(vectors.Domain, version.Message, version.SenderSignature, version.ReceiverSignature)
+			var receipt []byte
+			if version.ReceiverSignature != nil {
+				receipt = *version.ReceiverSignature
+			}
+			result, err := VerifyVersion(vectors.Domain, version.Message, version.SenderSignature, receipt)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -58,10 +63,10 @@ func TestProtocolVectors(t *testing.T) {
 	wrongDomain.ChainID = "31338"
 	changed := v2.Message
 	changed.PDFSHA256 = PDFHash([]byte(v2.PDF + "x"))
-	if _, err := VerifyVersion(wrongDomain, v2.Message, v2.SenderSignature, v2.ReceiverSignature); err == nil {
+	if _, err := VerifyVersion(wrongDomain, v2.Message, v2.SenderSignature, *v2.ReceiverSignature); err == nil {
 		t.Error("accepted signature on a different chain")
 	}
-	if _, err := VerifyVersion(vectors.Domain, changed, v2.SenderSignature, v2.ReceiverSignature); err == nil {
+	if _, err := VerifyVersion(vectors.Domain, changed, v2.SenderSignature, *v2.ReceiverSignature); err == nil {
 		t.Error("accepted altered PDF hash")
 	}
 	if _, err := VerifyVersion(vectors.Domain, v2.Message, v2.SenderSignature, v2.SenderSignature); err == nil {
@@ -74,6 +79,16 @@ func TestProtocolVectors(t *testing.T) {
 	}
 	if result, err := VerifyVersion(vectors.Domain, v2.Message, v2.SenderSignature, nil); err != nil || result.Commitment == v2.Commitment {
 		t.Error("a missing receipt must change the commitment")
+	}
+	if _, err := VerifyVersion(vectors.Domain, v2.Message, v2.SenderSignature, []byte{}); err == nil {
+		t.Error("accepted a malformed receipt as absent")
+	}
+	for _, invalid := range []string{"0", "01", "2\n", "+2", "", "1"} {
+		changed := v2.Message
+		changed.VersionNo = invalid
+		if _, err := VerifyVersion(vectors.Domain, changed, v2.SenderSignature, nil); err == nil {
+			t.Errorf("accepted invalid version %q", invalid)
+		}
 	}
 }
 

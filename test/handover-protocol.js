@@ -30,6 +30,8 @@ describe('Handover protocol v1', function () {
     assert.equal(protocol.normalizeMetadata(title, 'Corrected table\rRow 2').changeNote, changeNote);
     assert.throws(() => protocol.encodeMetadata('ChainProof Cafe\u0301', changeNote));
     assert.throws(() => protocol.encodeMetadata('\uD800', ''));
+    assert.throws(() => protocol.encodeMetadata('\uDC00', ''));
+    assert.doesNotThrow(() => protocol.encodeMetadata('📄', ''));
     assert.notEqual(protocol.metadataHash(title, changeNote + '!'), vectors.versions[1].message.metadataHash);
   });
 
@@ -44,6 +46,8 @@ describe('Handover protocol v1', function () {
     assert.throws(() => verify({ ...vectors.domain, verifyingContract: '0x' + '55'.repeat(20) }, message, senderSignature, receiverSignature));
     assert.throws(() => verify(vectors.domain, message, senderSignature.slice(0, -2) + '00', receiverSignature));
     assert.throws(() => verify(vectors.domain, { ...message, versionNo: '1' }, senderSignature, receiverSignature));
+    assert.throws(() => verify(vectors.domain, { ...message, versionNo: '2\n' }, senderSignature, receiverSignature));
+    assert.throws(() => verify(vectors.domain, message, senderSignature, '0x'));
     assert.notEqual(verify(vectors.domain, message, senderSignature, null).commitment, vectors.versions[1].commitment);
   });
 });

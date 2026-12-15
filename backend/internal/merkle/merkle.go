@@ -109,9 +109,14 @@ func Proof(layers [][]common.Hash, index int) []common.Hash {
 }
 
 func Verify(root, leaf common.Hash, proof []common.Hash) bool {
+	return root == ProofRoot(leaf, proof)
+}
+
+// ProofRoot folds a proof using the same sorted-pair rule as Build.
+func ProofRoot(leaf common.Hash, proof []common.Hash) common.Hash {
 	current := leaf
 	for _, sibling := range proof {
 		current = hashPair(current, sibling)
 	}
-	return current == root
+	return current
 }
