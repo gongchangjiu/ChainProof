@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Contract, JsonRpcProvider } from 'ethers';
+import { Contract, JsonRpcProvider, Wallet } from 'ethers';
 import { deliveryDigest, pdfHash, proofRoot, verifyVersion } from '../src/lib/handover.mjs';
 import { verifyHandover } from '../src/lib/handover-verifier.mjs';
 
@@ -71,9 +71,11 @@ async function waitFor(url, process, posted) {
 const directory = await mkdtemp(join(tmpdir(), 'chainproof-handover-flow-'));
 const nodePort = await freePort();
 const httpPort = await freePort();
-const rpcURL = `http://127.0.0.1:${nodePort}`;
+const external = Boolean(process.env.HANDOVER_E2E_RPC);
+const rpcURL = process.env.HANDOVER_E2E_RPC || `http://127.0.0.1:${nodePort}`;
+const verifyRpcURL = process.env.HANDOVER_E2E_VERIFY_RPC || rpcURL;
 const apiURL = `http://127.0.0.1:${httpPort}/api/v1`;
-const manifest = join(directory, 'deployment.json');
+const manifest = process.env.HANDOVER_E2E_DEPLOYMENT || join(directory, 'deployment.json');
 const executable = join(directory, process.platform === 'win32' ? 'chainproof.exe' : 'chainproof');
 const rpc = new JsonRpcProvider(rpcURL);
 let node;
@@ -110,17 +112,19 @@ async function upload(token, bytes, workId) {
 
 try {
   await run('go', ['build', '-o', executable, './cmd/server'], { cwd: backend });
-  node = start(process.execPath, [hardhat, 'node', '--hostname', '127.0.0.1', '--port', String(nodePort)], { cwd: project });
-  await waitFor(rpcURL, node, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' });
-  await run(process.execPath, [hardhat, 'run', 'scripts/deploy-handover.js', '--network', 'handoverLocal'], {
-    cwd: project, env: { ...process.env, HANDOVER_RPC_URL: rpcURL, HANDOVER_DEPLOYMENT_FILE: manifest,
-      HANDOVER_ADMIN_ADDRESS: '', HANDOVER_ANCHOR_ADDRESS: '' },
-  });
+  if (!external) {
+    node = start(process.execPath, [hardhat, 'node', '--hostname', '127.0.0.1', '--port', String(nodePort)], { cwd: project });
+    await waitFor(rpcURL, node, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' });
+    await run(process.execPath, [hardhat, 'run', 'scripts/deploy-handover.js', '--network', 'handoverLocal'], {
+      cwd: project, env: { ...process.env, HANDOVER_RPC_URL: rpcURL, HANDOVER_DEPLOYMENT_FILE: manifest,
+        HANDOVER_ADMIN_ADDRESS: '', HANDOVER_ANCHOR_ADDRESS: '' },
+    });
+  }
   const deployment = JSON.parse(await readFile(manifest, 'utf8'));
-  const sender = await rpc.getSigner(2);
-  const receiver = await rpc.getSigner(3);
-  const anchor = await rpc.getSigner(deployment.anchor);
+  const sender = external ? new Wallet(process.env.HANDOVER_E2E_SENDER_KEY, rpc) : await rpc.getSigner(2);
+  const receiver = external ? new Wallet(process.env.HANDOVER_E2E_RECEIVER_KEY, rpc) : await rpc.getSigner(3);
+  const anchor = external ? new Wallet(process.env.HANDOVER_E2E_ANCHOR_KEY, rpc) : await rpc.getSigner(deployment.anchor);
   app = start(executable, [], { cwd: directory, env: {
     ...process.env, HTTP_PORT: String(httpPort), DATABASE_URL: join(directory, 'handover.db'), CHAIN_RPC_URL: rpcURL,
     CONTRACT_ABI_PATH: join(project, 'src', 'deployment.json'), INDEXER_ENABLED: 'false', REDIS_ADDR: '', WEB_ENABLED: 'false',
@@ -171,7 +175,7 @@ try {
   app = null;
   await assert.rejects(fetch(`${apiURL}/health`, { signal: AbortSignal.timeout(1000) }));
   const trust = { ...deployment, sender: sender.address, receiver: receiver.address };
-  const input = { pdf: revision, credential: credentials[1], trust, parentCredential: credentials[0], rpcUrl: rpcURL };
+  const input = { pdf: revision, credential: credentials[1], trust, parentCredential: credentials[0], rpcUrl: verifyRpcURL };
   const correct = await verifyHandover(input);
   assert.equal(correct.status, 'verified', JSON.stringify(correct));
   assert.equal(correct.checks.parent.status, 'verified');
@@ -184,11 +188,11 @@ try {
   };
   for (const [name, data] of Object.entries(output)) await writeFile(join(directory, name), data);
   const rawReport = await run(process.execPath, [join(project, 'scripts', 'verify-handover.mjs'), join(directory, 'paper-v2.pdf'),
-    join(directory, 'v2.json'), join(directory, 'trust.json'), rpcURL, join(directory, 'v1.json')], { cwd: directory });
+    join(directory, 'v2.json'), join(directory, 'trust.json'), verifyRpcURL, join(directory, 'v1.json')], { cwd: directory });
   assert.equal(JSON.parse(rawReport).status, 'verified');
   await stop(node);
   node = null;
-  const unavailable = await verifyHandover(input);
+  const unavailable = await verifyHandover({ ...input, rpcUrl: `http://127.0.0.1:${nodePort}` });
   assert.equal(unavailable.status, 'unavailable');
   assert.equal(unavailable.checks.file.status, 'verified');
   console.log('关闭主站后独立核验、父版、错配和篡改检测、RPC 停止后无法核验：通过');

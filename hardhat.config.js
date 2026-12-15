@@ -16,17 +16,15 @@ subtask(TASK_COMPILE_SOLIDITY_GET_SOLC_BUILD, async (args, hre, runSuper) => {
   return runSuper();
 });
 
+const compiler = (evmVersion) => ({
+  version: "0.8.24",
+  settings: { optimizer: { enabled: true, runs: 200 }, evmVersion, viaIR: true }
+});
+
 module.exports = {
   solidity: {
-    version: "0.8.24",
-    settings: {
-      optimizer: {
-        enabled: true,
-        runs: 200
-      },
-      evmVersion: "cancun",
-      viaIR: true
-    }
+    compilers: [compiler("cancun")],
+    overrides: { "contracts/PublicationRegistry.sol": compiler("berlin") }
   },
   networks: {
     hardhat: {
@@ -39,6 +37,11 @@ module.exports = {
     handoverLocal: {
       url: process.env.HANDOVER_RPC_URL || "http://127.0.0.1:18545",
       chainId: 31337
+    },
+    handoverBesu: {
+      url: process.env.HANDOVER_RPC_URL || "http://127.0.0.1:18545",
+      chainId: Number(process.env.HANDOVER_CHAIN_ID || "13371"),
+      accounts: process.env.HANDOVER_DEPLOYER_KEY ? [process.env.HANDOVER_DEPLOYER_KEY] : []
     }
   }
 };
