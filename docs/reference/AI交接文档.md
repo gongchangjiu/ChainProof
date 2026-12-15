@@ -2,11 +2,11 @@
 
 ## 当前接手点
 
-- 第 1–4 轮已验收。工作树为 `ChainProof-handover`，分支为 `feature/handover-protocol-v1`。从 `chainproof-handover-r4` 接手，第 4 轮回退用 `chainproof-handover-r3`。
+- 第 1–5 轮均已通过。工作树为 `ChainProof-handover`，分支为 `feature/handover-protocol-v1`。从 `chainproof-handover-r5` 接手，需回退最后一轮时使用 `chainproof-handover-r4`。
 - 主工作树原有 `src/deployment.json` 本地更改，保留该工作树与部署配置。
 - 接手前先读 [AI 修正方案](ChainProof-AI修正方案.md)、[AI 任务完成记录](AI任务完成记录.md) 和 [原有工作区交接](AI工作区交接.md)。面向团队的口径见 [修订说明与答辩手册](ChainProof-修订说明与答辩手册.md)。
 - 在每轮结束后记录检查点、运行命令、已知限制与下一轮入口。正式验收失败时，从最近已验收提交建立独立回退环境复测，保留失败差异后修正并重跑。
-- GitHub 推送与 WorkBuddy 同提交快照将在整体验收通过后完成。
+- 交付目标为 `gongchangjiu/ChainProof` 的独立功能分支和 `chainproof-handover-r5` 标签。WorkBuddy 导出同一提交。发布核对结果随快照内《归档说明》记录。
 
 ## 复现与下一轮
 
@@ -18,4 +18,6 @@
 
 第 3 轮已完成科研交接页面、后端存储和登记确认。采用一个作品、两个版本、一个冻结批次的课程范围。`backend/.env.example` 列出新增交付链和角色配置。运行 `node scripts/test-handover-flow.mjs` 可在临时环境复核，脚本会结束自身启动的节点和服务。
 
-第 4 轮已通过独立核验与 Hardhat 整体验收。`npm run dev:verifier` 单独启动核验器。部署清单加预配置 `sender`、`receiver` 后作为可信输入，需独立于下载凭证取得。`node scripts/verify-handover.mjs 原件.pdf 凭证.json 可信配置.json RPC地址 [父版凭证.json]` 的退出码为 0（通过）、1（不匹配）、2（无法核验）。`node scripts/test-handover-flow.mjs` 含关闭主站后的真实链核验。第 5 轮做 Besu 四节点联调和整体验收后的交付。
+`npm run dev:verifier` 单独启动核验器。部署清单加预配置 `sender`、`receiver` 后作为可信输入，需独立于下载凭证取得。`node scripts/verify-handover.mjs 原件.pdf 凭证.json 可信配置.json RPC地址 [父版凭证.json]` 的退出码为 0（通过）、1（不匹配）、2（无法核验）。`node scripts/test-handover-flow.mjs` 含关闭主站后的真实 Hardhat 核验。设置 Java 21 与 Besu 25.6.0 路径后运行 `npm run test:handover:besu`，实际重跑四节点、跨节点核验和单节点故障验收。
+
+团队手测从 [科研交接手测与答辩演示](科研交接手测与答辩演示.md) 开始。优先核对浏览器 MetaMask 切链、切号、两个版本的签名和凭证下载。课程实现限定为每个部署和参与方配置一篇作品、两版、一个业务批次。Besu 运行在同一台机器上的独立进程，真实跨机构部署需由各机构分别持有节点、密钥、可访问的 RPC 与留存副本。

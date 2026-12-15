@@ -50,4 +50,12 @@ Node.js 24.16.0、npm 11.13.0、Go 1.25.0。两种实现读取同一份 [固定�
 - Hardhat 30 项通过。Go 全量测试和 `go vet`、`npm run build`、`npm run build:verifier`、`git diff --check` 通过。关闭真实 Go 服务后，CLI 从临时 Hardhat 节点完成正向核验。错配版本、改一个字节和改标题被发现。停止 RPC 后，文件仍可比对，链上项显示无法核验。该次锚定交易 `0xc4fb138d3abf258dd1f4eb3ac5e3419d24eb35c999ea796e863337c343886696`。
 - 无头 Edge 对独立生产构建实测了 v1、v2、错文件、RPC 503、畸形 JSON 与 320px 单栏布局。该浏览器测试采用模拟 RPC。真实 RPC 与主站停服组合场景由独立核心与 CLI 自动化脚本验证。
 
-最终 GitHub 提交与 WorkBuddy 同版本存档待全部轮次验收通过后记录。每轮的接手信息见 [AI 交接文档](AI交接文档.md)。
+## 第 5 轮｜Besu 四验证节点与整体验收
+
+- 状态：实现和整体验收通过。回退点 `chainproof-handover-r4`，验收标签 `chainproof-handover-r5`。先行测试提交 `3989ebc`，预期报缺少 QBFT 启动模块。代码提交 `9f86b5a0b6cdf8babdf57c3b1408629a4082226c`。
+- 使用 Besu 25.6.0 和已校验的 Zulu Java 21.0.13.1。四个 Besu 进程各有身份、密钥、数据目录和 RPC，使用同一创世配置和节点许可列表。新增登记合约使用 Berlin EVM 目标，以匹配测试链，原有作业合约保持 Cancun。Java 与 Besu 便携包完整下载后以官方 SHA-256 核对。首次下载方式遇到超时，改用系统 HTTP 下载并以 Windows `tar.exe` 解包后成功。
+- 从代码提交的干净签出，复用与锁文件对应的已安装依赖，重跑 `npm test`（30 项）、`npm run build`、`npm run build:verifier`、后端 `go test -count=1 ./...`、`go vet ./...`、`node scripts/test-handover-flow.mjs`、`npm run test:handover:besu` 和 `git diff --check`。全部通过，工作树无修改。该轮正式验收无测试失败。
+- Hardhat 端到端复测登记交易 `0x672312161e2b5c99ac00235f04e5ff62c7744134a657c0bf568b19cbb37fc898`。Besu 使用链 ID 13371，登记合约 `0x81B6c41605789f22F2A5B67A4c44274baD61d9AA`。真实交接批次 1 的交易 `0xb2c8618733c08c4a360d3f4ed418165117ab44b1f92f77a0686aafc7ee135f1a`，四节点确认区块 16 的哈希为 `0x541a5ba95b79be7052089d3790de873f0f93c19873fad4787743be9fee258232`，批次根为 `0xe97d7f72ba2e5a280b7e163b700c489c759862f5138c4fd4a2a0c5b68b780a19`。Go 停止后从另一个节点核验成功。
+- 停止节点 1，确认其 RPC 不可达。剩余节点确认批次 2 的交易 `0x5faeee7bfb57337c7b35e290a55a41dbd9cfb3fe45a818dc6099e4630885b2fb`。三个节点核对区块 22 的哈希 `0xa7a985d3d2597f77e013fc60ce2ba6d845a85d29f2219c2678dff439ca774578`、批次根及证明均一致。临时网络结束后清理，交易编号作为实测记录保留，复现时会产生新交易编号。
+
+交付目标为 GitHub 仓库 `gongchangjiu/ChainProof` 的 `feature/handover-protocol-v1`，以远端分支和验收标签的读取结果核对版本。WorkBuddy 快照从同一验收提交导出，具体提交号与发布核对结果写入快照内《归档说明》。手测、现场演示和已知边界见 [科研交接手测与答辩演示](科研交接手测与答辩演示.md) 和 [AI 交接文档](AI交接文档.md)。
