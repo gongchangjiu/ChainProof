@@ -27,4 +27,13 @@ Node.js 24.16.0、npm 11.13.0、Go 1.25.0。两种实现读取同一份 [固定�
 
 首次正式验收中，Go 测试夹具用不可空的 `hexutil.Bytes` 解码 v1 的 `receiverSignature: null`，报告 `json: cannot unmarshal non-string into Go struct field .Versions.ReceiverSignature of type hexutil.Bytes`。当次批处理最终退出码为 0，但 Go 输出明确失败，因此判定该轮未通过。保留失败差异，在独立的 `ChainProof-handover-baseline` 工作树检出基线 `35e3e25cbae982021f5770f8b1a51dd9dd1c83d7`。基线复测通过 19 项合约测试、前端构建和 Go 全量测试。将 Go 夹具的可空签名显式解码为指针，再用逐条检查退出码的命令复测。上表均为修正后的结果。
 
+## 第 2 轮｜链上登记合约和独立部署
+
+- 状态：验收通过。回退点 `chainproof-handover-r1`，验收标签 `chainproof-handover-r2`。
+- [登记合约](../../contracts/PublicationRegistry.sol) 只追加批次，拒绝零输入和重复编号，分离管理员与锚定角色。锚定账户轮换后，旧批次和证明仍可查询。
+- [部署脚本](../../scripts/deploy-handover.js) 默认使用单独的 `handoverLocal` 网络（本地 18545 端口），生成含链 ID、创世哈希、合约地址、部署回执定位和 ABI 的清单。清单默认写入忽略的 `handover-deployments/handoverLocal.json`。
+- RED 提交 `00810df`。5 个新测试在合约编写前均因 `HH700: Artifact for contract "PublicationRegistry" not found` 失败。GREEN 提交 `a474990d22ffc8180e1331701f8109eaccf09df3`。
+- `npm test` 通过 27 项，新增登记合约测试 5 项。`npm run build`、后端 `go test -count=1 ./...` 与 `go vet ./...`、`git diff --check` 通过。正式验收阶段无失败。
+- 在另起的 Hardhat HTTP 节点执行 `npm run deploy:handover`，核对生成清单和 RPC 链身份，通过独立锚定账户实际提交两叶批次，读回批次根并核验 v2 证明。锚定交易为 `0xaa6520c04b5ceb2c31533452c0a5d8779fa520382e036af4121390140e8a7c0f`。测试结束已关闭临时节点。旧部署清单的文件摘要前后一致。
+
 最终 GitHub 提交与 WorkBuddy 同版本存档待全部轮次验收通过后记录。每轮的接手信息见 [AI 交接文档](AI交接文档.md)。
