@@ -2,7 +2,7 @@
 
 ## 当前接手点
 
-- 第 1、2 轮已验收。工作树为 `ChainProof-handover`，分支为 `feature/handover-protocol-v1`。从 `chainproof-handover-r2` 接手，第 2 轮回退用 `chainproof-handover-r1`。第 1 轮基线为 `chainproof-handover-r0`。
+- 第 1–3 轮已验收。工作树为 `ChainProof-handover`，分支为 `feature/handover-protocol-v1`。从 `chainproof-handover-r3` 接手，第 3 轮回退用 `chainproof-handover-r2`。
 - 主工作树原有 `src/deployment.json` 本地更改，保留该工作树与部署配置。
 - 接手前先读 [AI 修正方案](ChainProof-AI修正方案.md)、[AI 任务完成记录](AI任务完成记录.md) 和 [原有工作区交接](AI工作区交接.md)。面向团队的口径见 [修订说明与答辩手册](ChainProof-修订说明与答辩手册.md)。
 - 在每轮结束后记录检查点、运行命令、已知限制与下一轮入口。正式验收失败时，从最近已验收提交建立独立回退环境复测，保留失败差异后修正并重跑。
@@ -16,4 +16,6 @@
 
 启动 `npm run chain -- --hostname 127.0.0.1 --port 18545`，另开终端运行 `npm run deploy:handover`。新链地址可用 `HANDOVER_RPC_URL` 指定。部署清单默认位于 `handover-deployments/handoverLocal.json`，可以通过 `HANDOVER_DEPLOYMENT_FILE` 指定路径。管理员与锚定地址可显式配置，Hardhat 本地缺省使用前两个测试账户。合约已验收套用同一组 Merkle 向量、锚定权限、追加登记事件、重复编号以及角色轮换。
 
-第 3 轮接入交付签收界面和数据库，实现 v1 冻结、v2 绑定父承诺和接收方签收、批次准备及链上事件确认、凭证导出与安全重试。第 4 轮做独立工具与 Hardhat 整体验收，第 5 轮做 Besu 四节点联调和整体验收后的交付。
+第 3 轮已完成科研交接页面、后端存储和登记确认。采用一个作品、两个版本、一个冻结批次的课程范围。`backend/.env.example` 列出新增交付链和角色配置。运行 `node scripts/test-handover-flow.mjs` 可在临时环境复核，脚本会结束自身启动的节点和服务。
+
+第 4 轮做独立工具与 Hardhat 整体验收。`GET /api/v1/handover/versions/:id/credential` 返回可携带 JSON 对象。同一网络和机构角色的可信输入独立于下载凭证取得。第 5 轮做 Besu 四节点联调和整体验收后的交付。

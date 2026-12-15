@@ -36,4 +36,11 @@ Node.js 24.16.0、npm 11.13.0、Go 1.25.0。两种实现读取同一份 [固定�
 - `npm test` 通过 27 项，新增登记合约测试 5 项。`npm run build`、后端 `go test -count=1 ./...` 与 `go vet ./...`、`git diff --check` 通过。正式验收阶段无失败。
 - 在另起的 Hardhat HTTP 节点执行 `npm run deploy:handover`，核对生成清单和 RPC 链身份，通过独立锚定账户实际提交两叶批次，读回批次根并核验 v2 证明。锚定交易为 `0xaa6520c04b5ceb2c31533452c0a5d8779fa520382e036af4121390140e8a7c0f`。测试结束已关闭临时节点。旧部署清单的文件摘要前后一致。
 
+## 第 3 轮｜交付、签收、批次确认及导出
+
+- 状态：验收通过。上一轮 `chainproof-handover-r2`，本轮 `chainproof-handover-r3`。测试先行提交 `4193f77`（接口与协议辅助函数未实现，预期编译失败），验收代码 `b91465e6073908151400247cacdaeed1c0870e8b`。
+- 增加科研交接页面、参与钱包限制、SQLite 私有原件与交付状态、v1 冻结、v2 父引用和签收。接收页面在浏览器内复算 PDF 字节哈希。锚定员通过钱包发送交易，后端从交付链核对已成功的登记回执和合约数据，再开放凭证导出。支持拿原交易哈希安全重试确认。
+- 首次全量复测发现 `TestConfirmAnchor/deployment_changes_during_state_check` 未拒绝核验过程中更换的部署区块。上一轮独立工作树切换到 `chainproof-handover-r2`，原有 27 项 Hardhat 测试、前端构建和 Go 全量测试通过。第三轮将部署区块的当前哈希核对移到历史状态查询之后，再复测通过。后续命令显式检查原生命令退出码，以避免吞掉 Go 测试退出码。
+- 最终 `go test -count=1 ./...` 与 `go vet ./...`、`npm test`（27 项）、`npm run build`、`git diff --check` 均通过。`node scripts/test-handover-flow.mjs` 使用真实 Go HTTP 服务、SQLite、三个测试钱包和 Hardhat RPC 实测两版提交、签收、成功登记、重复确认、两版凭证复算。临时链登记交易 `0x844ffc9909e5d646f777fe0a1019478fc53ca77e88044a35177f919d0cadb27f`。脚本使用真实协议测试钱包，浏览器 MetaMask 交互留作团队手测。
+
 最终 GitHub 提交与 WorkBuddy 同版本存档待全部轮次验收通过后记录。每轮的接手信息见 [AI 交接文档](AI交接文档.md)。
