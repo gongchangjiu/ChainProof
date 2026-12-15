@@ -17,14 +17,20 @@ import (
 )
 
 type Domain struct {
-	Name, Version, ChainID string
-	VerifyingContract      common.Address
+	Name              string         `json:"name"`
+	Version           string         `json:"version"`
+	ChainID           string         `json:"chainId"`
+	VerifyingContract common.Address `json:"verifyingContract"`
 }
 
 type Delivery struct {
-	WorkID, ParentCommitment, PDFSHA256, MetadataHash common.Hash
-	VersionNo                                         string
-	Sender, Receiver                                  common.Address
+	WorkID           common.Hash    `json:"workId"`
+	VersionNo        string         `json:"versionNo"`
+	ParentCommitment common.Hash    `json:"parentCommitment"`
+	PDFSHA256        common.Hash    `json:"pdfSha256"`
+	MetadataHash     common.Hash    `json:"metadataHash"`
+	Sender           common.Address `json:"sender"`
+	Receiver         common.Address `json:"receiver"`
 }
 
 type VersionProof struct {
@@ -123,6 +129,23 @@ func deliveryDigest(separator common.Hash, delivery Delivery) (common.Hash, erro
 	}
 	structHash := hashFields(deliveryABI, deliveryType, delivery.WorkID, versionNo, delivery.ParentCommitment,
 		delivery.PDFSHA256, delivery.MetadataHash, delivery.Sender, delivery.Receiver)
+	return crypto.Keccak256Hash([]byte{0x19, 0x01}, separator[:], structHash[:]), nil
+}
+
+func DeliveryDigest(domain Domain, delivery Delivery) (common.Hash, error) {
+	separator, err := domainSeparator(domain)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	return deliveryDigest(separator, delivery)
+}
+
+func ReceiptDigest(domain Domain, digest common.Hash) (common.Hash, error) {
+	separator, err := domainSeparator(domain)
+	if err != nil {
+		return common.Hash{}, err
+	}
+	structHash := hashFields(receiptABI, receiptType, digest)
 	return crypto.Keccak256Hash([]byte{0x19, 0x01}, separator[:], structHash[:]), nil
 }
 

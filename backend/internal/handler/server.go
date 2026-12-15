@@ -31,11 +31,12 @@ type roleCacheEntry struct {
 }
 
 type Server struct {
-	cfg    config.Config
-	db     *gorm.DB
-	jwt    *auth.Manager
-	chain  chain.Reader
-	router *gin.Engine
+	cfg      config.Config
+	db       *gorm.DB
+	jwt      *auth.Manager
+	chain    chain.Reader
+	router   *gin.Engine
+	handover *handoverAPI
 
 	roleCacheMu sync.Mutex
 	roleCache   map[string]roleCacheEntry
@@ -47,6 +48,7 @@ func New(cfg config.Config, db *gorm.DB, jwtManager *auth.Manager, chainReader c
 		db:        db,
 		jwt:       jwtManager,
 		chain:     chainReader,
+		handover:  newHandoverAPI(cfg),
 		roleCache: make(map[string]roleCacheEntry),
 	}
 	server.router = server.routes()
@@ -78,6 +80,7 @@ func (s *Server) routes() *gin.Engine {
 
 	protected := api.Group("")
 	protected.Use(s.authRequired())
+	s.handoverRoutes(protected.Group("/handover"))
 	{
 		protected.GET("/auth/me", s.authMe)
 		protected.POST("/auth/refresh", s.authRefresh)

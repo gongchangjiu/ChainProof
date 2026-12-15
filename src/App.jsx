@@ -15,6 +15,7 @@ import Courses from "./pages/Courses";
 import Appeals from "./pages/Appeals";
 import Stats from "./pages/Stats";
 import AuditLogs from "./pages/AuditLogs";
+import Handover from "./pages/Handover";
 import { clearApiToken } from "./lib/api";
 import {
   CHAIN_NAME,
@@ -56,6 +57,7 @@ export default function App() {
   const [selectedAssignmentId, setSelectedAssignmentId] = useState(null);
   const [connecting, setConnecting] = useState(false);
   const manualDisconnectRef = useRef(false);
+  const walletRefreshId = useRef(0);
 
   const readProvider = useMemo(() => (hasDeployment ? createReadProvider() : null), []);
   const readContract = useMemo(
@@ -63,7 +65,7 @@ export default function App() {
     [readProvider]
   );
   const writeContract = useMemo(() => {
-    if (!wallet?.signer) return null;
+    if (!hasDeployment || !wallet?.signer) return null;
     return new Contract(CONTRACT_ADDRESS, CONTRACT_ABI, wallet.signer);
   }, [wallet]);
 
@@ -179,12 +181,12 @@ export default function App() {
 
   const refreshWallet = useCallback(
     async (request = false) => {
-      if (!hasDeployment) return;
+      const refreshId = ++walletRefreshId.current;
       try {
         const nextWallet = await connectWallet({ request });
-        setWallet(nextWallet);
+        if (refreshId === walletRefreshId.current && !manualDisconnectRef.current) setWallet(nextWallet);
       } catch (error) {
-        if (request) {
+        if (request && refreshId === walletRefreshId.current && !manualDisconnectRef.current) {
           notify(error?.message || "连接钱包失败", "error");
         }
       }
@@ -197,11 +199,13 @@ export default function App() {
 
     refreshWallet(false);
 
-    const handleAccounts = () => {
+    const handleAccounts = (accounts) => {
       if (manualDisconnectRef.current) return;
       // 切号瞬间先降权并离开教师页，避免子页面用旧角色发请求。
       setRoles({ teacher: false, student: false });
       setRolesFor("");
+      const nextAccount = accounts?.[0]?.toLowerCase();
+      setWallet((current) => current?.account.toLowerCase() === nextAccount ? current : null);
       setTab((current) => (TEACHER_ONLY_TABS.has(current) ? "dashboard" : current));
       refreshWallet(false);
     };
@@ -252,11 +256,12 @@ export default function App() {
     handleTabChange("submit");
   }
 
-  if (!hasDeployment) {
-    return <SetupScreen />;
+  const isHandover = tab === "handover";
+  if (!hasDeployment && !isHandover) {
+    return <SetupScreen onOpenHandover={() => handleTabChange("handover")} />;
   }
 
-  const wrongNetwork = Boolean(wallet && wallet.chainId !== EXPECTED_CHAIN_ID);
+  const wrongNetwork = Boolean(!isHandover && wallet && wallet.chainId !== EXPECTED_CHAIN_ID);
 
   return (
     <div className="app-shell">
@@ -279,14 +284,15 @@ export default function App() {
           onSwitch={handleSwitchChain}
           onDisconnect={() => {
             manualDisconnectRef.current = true;
+            walletRefreshId.current += 1;
             setWallet(null);
             clearApiToken();
           }}
         />
-        <div className={`loading-line ${data.loading || connecting ? "active" : ""}`} />
+        <div className={`loading-line ${(!isHandover && data.loading) || connecting ? "active" : ""}`} />
 
         <main className="page">
-          {data.error ? (
+          {!isHandover && data.error ? (
             <div className="alert alert-error page-alert">
               <div>
                 <strong>无法读取链上数据</strong>
@@ -314,6 +320,16 @@ export default function App() {
 
           {tab === "profile" ? (
             <Profile wallet={wallet} roles={effectiveRoles} notify={notify} />
+          ) : null}
+
+          {isHandover ? (
+            <Handover
+              key={accountKey}
+              wallet={wallet}
+              onConnect={handleConnect}
+              onWalletRefresh={refreshWallet}
+              notify={notify}
+            />
           ) : null}
 
           {tab === "submit" ? (

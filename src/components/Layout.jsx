@@ -6,6 +6,7 @@ export const NAV_ITEMS = [
   { id: "dashboard", label: "总览", icon: "grid" },
   { id: "profile", label: "个人资料", icon: "users" },
   { id: "submit", label: "提交存证", icon: "upload" },
+  { id: "handover", label: "交付签收", icon: "file" },
   { id: "verify", label: "验证存证", icon: "shield" },
   { id: "assignments", label: "作业管理", icon: "book" },
   { id: "courses", label: "课程管理", icon: "book" },
@@ -22,6 +23,7 @@ const PAGE_META = {
   dashboard: { title: "工作台总览", subtitle: "作业与科研成果的链上时间证据" },
   profile: { title: "个人资料", subtitle: "维护链下姓名、学号、邮箱与院系" },
   submit: { title: "提交存证", subtitle: "计算哈希、签名并写入区块时间戳" },
+  handover: { title: "交付签收", subtitle: "交付 PDF、核对原件并导出链上凭证" },
   verify: { title: "验证存证", subtitle: "用原始文件核对链上哈希与提交时间" },
   assignments: { title: "作业管理", subtitle: "创建作业、设置截止时间与学生权限" },
   batches: { title: "批次锚定", subtitle: "Merkle 批量上链，降低存证成本" },
@@ -35,6 +37,7 @@ const PAGE_META = {
 };
 
 export function Sidebar({ tab, onChange, stats, wallet, roles, wrongNetwork }) {
+  const isHandover = tab === "handover";
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -68,21 +71,25 @@ export function Sidebar({ tab, onChange, stats, wallet, roles, wrongNetwork }) {
           <div className="network-row">
             <span
               className={`status-dot ${
-                wallet && !wrongNetwork ? "status-ok" : wallet ? "status-bad" : "status-idle"
+                isHandover || !wallet ? "status-idle" : wrongNetwork ? "status-bad" : "status-ok"
               }`}
             />
             <span>
               {wallet
-                ? wrongNetwork
-                  ? "网络不匹配"
-                  : "存证链已连接"
+                ? isHandover
+                  ? "钱包已连接"
+                  : wrongNetwork
+                    ? "网络不匹配"
+                    : "存证链已连接"
                 : "钱包未连接"}
             </span>
           </div>
-          <div className="network-meta">
-            {CHAIN_NAME} · #{EXPECTED_CHAIN_ID}
-          </div>
-          <div className="network-meta mono">{shortAddress(CONTRACT_ADDRESS)}</div>
+          {!isHandover ? (
+            <>
+              <div className="network-meta">{CHAIN_NAME} · #{EXPECTED_CHAIN_ID}</div>
+              <div className="network-meta mono">{shortAddress(CONTRACT_ADDRESS)}</div>
+            </>
+          ) : null}
         </div>
         <p className="sidebar-note">文件只计算 SHA-256 哈希，原文不上链存储。</p>
       </div>
@@ -100,6 +107,7 @@ export function Topbar({
   onDisconnect
 }) {
   const meta = PAGE_META[tab] || PAGE_META.dashboard;
+  const isHandover = tab === "handover";
 
   const roleLabel = roles.teacher ? "教师" : roles.student ? "学生" : "未授权";
   const roleClass = roles.teacher ? "role-teacher" : roles.student ? "role-student" : "role-none";
@@ -126,9 +134,9 @@ export function Topbar({
           </button>
         ) : (
           <div className="account-chip">
-            <span className={`status-dot ${wrongNetwork ? "status-bad" : "status-ok"}`} />
+            <span className={`status-dot ${isHandover ? "status-idle" : wrongNetwork ? "status-bad" : "status-ok"}`} />
             <span className="mono account-address">{shortAddress(wallet.account)}</span>
-            <span className={`role-tag ${roleClass}`}>{roleLabel}</span>
+            {!isHandover ? <span className={`role-tag ${roleClass}`}>{roleLabel}</span> : null}
             <button
               type="button"
               className="icon-btn"
@@ -145,7 +153,7 @@ export function Topbar({
   );
 }
 
-export function SetupScreen() {
+export function SetupScreen({ onOpenHandover }) {
   return (
     <div className="setup-page">
       <div className="setup-card">
@@ -189,6 +197,9 @@ export function SetupScreen() {
         <p className="setup-note">
           部署脚本会把合约地址和 ABI 写入 <code>src/deployment.json</code>，刷新后即可使用。
         </p>
+        <button type="button" className="btn btn-primary" onClick={onOpenHandover}>
+          进入交付签收
+        </button>
       </div>
     </div>
   );

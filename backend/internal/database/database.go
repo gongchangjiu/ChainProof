@@ -72,6 +72,8 @@ func Open(dsn string) (*gorm.DB, error) {
 		&model.Appeal{},
 		&model.Notification{},
 		&model.SyncState{},
+		&model.HandoverVersion{},
+		&model.HandoverBatch{},
 	); err != nil {
 		return nil, err
 	}
