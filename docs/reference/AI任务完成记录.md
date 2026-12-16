@@ -78,4 +78,5 @@ Node.js 24.16.0、npm 11.13.0、Go 1.25.0。两种实现读取同一份 [固定�
 - GoLand 启动：根目录 `.run/` 四个共享配置为 Chain、Prepare、Backend、Verifier；Go 运行配置显式绑定根模块，工作目录为 `backend`。`scripts/prepare-handover-demo.js` 统一检查同一 Hardhat RPC，幂等部署/复用 PublicationRegistry 与 SubmissionRegistry，构建前端，生成 Remix 可选 ABI、演示可信清单，并保留已有数据库地址/JWT 密钥写入本地 `.env`。同链幂等复用修复了 RPC 十六进制 chainId 与清单十进制值直接字符串比较的问题。
 - 集成实测：在 GoLand 启动 Backend，确认新编译进程从 GoLand 临时目录运行，实际监听 8080；统一准备脚本部署并第二次复用两个合约，重启后 `/health` 返回 `chain: ok`、`database: ok`；托管静态页标题与新统一工作台截图核对通过（两条路径、分组导航、统一网络地址显示）。完整前端与独立核验页生产构建通过。
 - 回归结果：`npm test` 41 passing；`go test -count=1 ./...` 所有 Go 包通过；`go vet ./...` 与 `git diff --check` 退出码 0；`node scripts/test-handover-flow.mjs` 返回真实 Hardhat RPC 的两版签署、签收、批次确认、两版凭证导出，并在关闭业务端后完成独立核验、父版/错配/篡改检测及 RPC 停止时无法核验，全部通过。该脚本用临时环境，不复用本地数据库。
+- 目标复核补强：检查准备脚本时发现旧实现虽打印“保留 DATABASE_URL/JWT_SECRET”，实际会覆盖已有值。已改为读取已有非空值并保留，缺失时才使用默认演示库或生成随机 JWT；`npm run test:prepare-demo` 新增 5 项回归，覆盖本地配置保留、首次随机密钥、十六进制/十进制 chainId 归一、创世哈希和字节码校验、旧合约地址与 ABI 判重。实际对 GoLand 启动的 18545 链重复运行 Prepare，两套合约均复用，准备前后数据库地址和 JWT 摘要一致。
 - 文档：README 与手测手册改为当前统一口径，明确 Remix 只是可选只读核对工具，不是启动依赖；旧 `docs/00`–`docs/10` 保留为历史单方模块材料。未新增或改写协议密码学，不把本次界面/启动集成验收声称为新的保密或法律保证。

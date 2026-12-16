@@ -34,20 +34,25 @@ function readJson(file) {
   }
 }
 
-async function reusableHandover(manifestFile, genesisHash, chainId) {
+async function reusableHandover(manifestFile, genesisHash, chainId, rpcCall = rpc) {
   const previous = readJson(manifestFile);
   if (!previous?.address || previous.genesisHash !== genesisHash || Number(previous.chainId) !== Number(chainId)) return null;
-  const code = await rpc('eth_getCode', [previous.address, 'latest']);
+  const code = await rpcCall('eth_getCode', [previous.address, 'latest']);
   return code && code !== '0x' ? previous : null;
 }
 
-async function reusableLegacy(manifestFile, handoverAddress, chainId) {
+async function reusableLegacy(manifestFile, handoverAddress, chainId, rpcCall = rpc) {
   const previous = readJson(manifestFile);
   if (!previous?.address || previous.address.toLowerCase() === handoverAddress.toLowerCase()) return null;
   if (previous.rpcUrl !== rpcUrl || Number(previous.chainId) !== Number(chainId)) return null;
   if (!Array.isArray(previous.abi) || !previous.abi.some((item) => item.type === 'function' && item.name === 'getStats')) return null;
-  const code = await rpc('eth_getCode', [previous.address, 'latest']);
+  const code = await rpcCall('eth_getCode', [previous.address, 'latest']);
   return code && code !== '0x' ? previous : null;
+}
+
+function envValue(existing, key) {
+  const match = existing.match(new RegExp(`^${key}=(.*)$`, 'm'));
+  return match?.[1]?.trim() || '';
 }
 
 function mergeEnv(existing, settings) {
@@ -66,6 +71,22 @@ function mergeEnv(existing, settings) {
     if (!seen.has(key)) lines.push(line);
   }
   return lines.join('\n') + '\n';
+}
+
+function demoEnvSettings(existing) {
+  return [
+    'HTTP_PORT=8080',
+    `DATABASE_URL=${envValue(existing, 'DATABASE_URL') || './data/chainproof-handover-demo.db'}`,
+    `JWT_SECRET=${envValue(existing, 'JWT_SECRET') || randomBytes(32).toString('hex')}`,
+    'HANDOVER_DEPLOYMENT_FILE=../handover-deployments/handoverLocal.json',
+    `HANDOVER_RPC_URL=${rpcUrl}`,
+    `HANDOVER_SENDER_ADDRESS=${sender}`,
+    `HANDOVER_RECEIVER_ADDRESS=${receiver}`,
+    `CHAIN_RPC_URL=${rpcUrl}`,
+    'INDEXER_ENABLED=true',
+    'WEB_ENABLED=true',
+    'WEB_DIR=../dist',
+  ];
 }
 
 async function prepare() {
@@ -111,23 +132,10 @@ async function prepare() {
     legacy = JSON.parse(readFileSync(legacyManifest, 'utf8'));
   }
 
-  const settings = [
-    'HTTP_PORT=8080',
-    'DATABASE_URL=./data/chainproof-handover-demo.db',
-    `JWT_SECRET=${randomBytes(32).toString('hex')}`,
-    'HANDOVER_DEPLOYMENT_FILE=../handover-deployments/handoverLocal.json',
-    `HANDOVER_RPC_URL=${rpcUrl}`,
-    `HANDOVER_SENDER_ADDRESS=${sender}`,
-    `HANDOVER_RECEIVER_ADDRESS=${receiver}`,
-    `CHAIN_RPC_URL=${rpcUrl}`,
-    'INDEXER_ENABLED=true',
-    'WEB_ENABLED=true',
-    'WEB_DIR=../dist',
-  ];
   const envFile = path.join(root, 'backend', '.env');
   let existing = '';
   try { existing = readFileSync(envFile, 'utf8'); } catch {}
-  writeFileSync(envFile, mergeEnv(existing, settings), { mode: 0o600 });
+  writeFileSync(envFile, mergeEnv(existing, demoEnvSettings(existing)), { mode: 0o600 });
   console.log('已准备统一的本地演示配置，保留已有数据库地址和 JWT 密钥。');
   console.log(`统一 RPC：${rpcUrl} · 成果留证合约：${legacy.address} · 版本交接合约：${deployment.address}`);
   console.log('Remix 可选版本合约 ABI：handover-deployments/PublicationRegistry.abi');
@@ -135,7 +143,11 @@ async function prepare() {
   console.log('请保持节点运行，在 GoLand 启动 Handover 3 - Backend。');
 }
 
-prepare().catch((error) => {
-  console.error(`准备科研交接演示失败：${error.message}`);
-  process.exitCode = error.status || 1;
-});
+module.exports = { demoEnvSettings, envValue, mergeEnv, reusableHandover, reusableLegacy };
+
+if (require.main === module) {
+  prepare().catch((error) => {
+    console.error(`准备科研交接演示失败：${error.message}`);
+    process.exitCode = error.status || 1;
+  });
+}

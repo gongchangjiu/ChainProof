@@ -12,6 +12,7 @@
     "demo": "node scripts/start-demo.js",
     "demo:handover:chain": "hardhat node --hostname 127.0.0.1 --port 18545",
     "demo:handover:prepare": "node scripts/prepare-handover-demo.js",
+    "test:prepare-demo": "node --test scripts/test-prepare-handover-demo.cjs",
     "chain": "hardhat node",
     "compile": "hardhat compile",
     "test": "hardhat test",
