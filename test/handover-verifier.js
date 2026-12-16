@@ -26,24 +26,38 @@ describe('Independent handover verifier', function () {
     batchId: '1', root: vectors.root, count: 2, txHash: hash(13), blockHash: hash(14),
     blockNumber: '2', blockTimestamp: 1700000002, logIndex: 0, anchor,
   }));
-  const encoded = contract.encodeEventLog(contract.getEvent('BatchAnchored'), [1, vectors.root, 2, anchor]);
   const c = credentials[1];
-  async function rpc(method, params) {
+  const rpcFor = (...batches) => async (method, params) => {
     switch (method) {
       case 'eth_chainId': return '0x7a69';
-      case 'eth_getBlockByNumber': return {
-        hash: [trust.genesisHash, trust.deploymentBlockHash, c.blockHash][Number(params[0])],
-        number: params[0], timestamp: toBeHex(c.blockTimestamp),
-      };
-      case 'eth_getTransactionReceipt': return params[0] === trust.deploymentTxHash
-        ? { status: '0x1', transactionHash: trust.deploymentTxHash, contractAddress: trust.address, blockNumber: '0x1', blockHash: trust.deploymentBlockHash }
-        : { status: '0x1', transactionHash: c.txHash, blockNumber: '0x2', blockHash: c.blockHash, logs: [
-          { ...encoded, address: trust.address, blockHash: c.blockHash, transactionHash: c.txHash, logIndex: '0x0', blockNumber: '0x2' },
+      case 'eth_getBlockByNumber': {
+        const height = BigInt(params[0]);
+        const batch = batches.find(({ blockNumber }) => BigInt(blockNumber) === height);
+        return { hash: height === 0n ? trust.genesisHash : height === 1n ? trust.deploymentBlockHash : batch.blockHash,
+          number: params[0], timestamp: toBeHex(batch?.blockTimestamp ?? c.blockTimestamp) };
+      }
+      case 'eth_getTransactionReceipt': {
+        if (params[0] === trust.deploymentTxHash) {
+          return { status: '0x1', transactionHash: trust.deploymentTxHash, contractAddress: trust.address,
+            blockNumber: '0x1', blockHash: trust.deploymentBlockHash };
+        }
+        const batch = batches.find(({ txHash }) => txHash === params[0]);
+        if (!batch) return null;
+        const encoded = contract.encodeEventLog(contract.getEvent('BatchAnchored'), [batch.batchId, batch.root, batch.count, anchor]);
+        const blockNumber = toBeHex(batch.blockNumber);
+        return { status: '0x1', transactionHash: batch.txHash, blockNumber, blockHash: batch.blockHash, logs: [
+          { ...encoded, address: trust.address, blockHash: batch.blockHash, transactionHash: batch.txHash, logIndex: '0x0', blockNumber },
         ] };
-      case 'eth_call': return contract.encodeFunctionResult('getBatch', [c.root, c.count, anchor]);
+      }
+      case 'eth_call': {
+        const [id] = contract.decodeFunctionData('getBatch', params[0].data);
+        const batch = batches.find(({ batchId }) => BigInt(batchId) === id);
+        return contract.encodeFunctionResult('getBatch', [batch.root, batch.count, anchor]);
+      }
       default: throw new Error(`Unexpected RPC method ${method}`);
     }
-  }
+  };
+  const rpc = rpcFor(c);
   const input = { pdf: new TextEncoder().encode(vectors.versions[1].pdf), credential: c, trust, parentCredential: credentials[0], rpc };
 
   it('independently verifies PDF, both signatures, parent proof and the chain record', async function () {
@@ -72,5 +86,23 @@ describe('Independent handover verifier', function () {
     assert.equal((await verifyHandover({ ...input, rpc: async () => { throw new Error('unreachable'); } })).checks.anchor.status, 'unavailable');
     assert.equal((await verifyHandover({ ...input, rpc: async (method, params) => method === 'eth_chainId' ? '0x1' : rpc(method, params) })).checks.anchor.status, 'unavailable');
     assert.equal((await verifyHandover({ ...input, trust: { ...trust, address: zeroPadValue('0x15', 20) } })).status, 'mismatch');
+  });
+
+  it('rejects valid parent and revision proofs issued under separate batches', async function () {
+    const parent = { ...credentials[0], batchId: '2', txHash: hash(15), blockNumber: '3', blockHash: hash(16) };
+    const reads = rpcFor(c, parent);
+    const first = await verifyHandover({ ...input, rpc: reads, credential: parent, parentCredential: null,
+      pdf: new TextEncoder().encode(vectors.versions[0].pdf) });
+    assert.equal(first.status, 'verified');
+    assert.equal((await verifyHandover({ ...input, rpc: reads, parentCredential: parent })).checks.parent.status, 'mismatch');
+  });
+
+  it('requires the two proofs to name each other as siblings', async function () {
+    for (const update of [{ parentCredential: { ...credentials[0], proof: [hash(99)] } },
+      { credential: { ...c, proof: [hash(98)] } }]) {
+      const report = await verifyHandover({ ...input, ...update });
+      assert.equal(report.status, 'mismatch');
+      assert.match(report.checks.parent.message, /另一版本的叶子/);
+    }
   });
 });

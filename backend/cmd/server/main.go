@@ -26,7 +26,10 @@ func main() {
 	config.LoadDotEnv(".env")
 
 	cfg := config.Load()
-	if cfg.JWTSecret == "dev-secret-change-me" {
+	if err := cfg.ValidateHandover(); err != nil {
+		log.Fatal(err)
+	}
+	if cfg.JWTSecret == config.DefaultJWTSecret {
 		log.Printf("warning: JWT_SECRET is using the insecure default; set JWT_SECRET in backend/.env before deployment")
 	}
 	if err := handler.ConfigureRedisRateLimit(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB); err != nil {

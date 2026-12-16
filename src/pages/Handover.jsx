@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Contract, isHexString, toQuantity } from "ethers";
+import { BrowserProvider, Contract, isHexString, toQuantity } from "ethers";
 import Icon from "../components/Icon";
 import { Badge, EmptyState, Field, Spinner } from "../components/ui";
 import { apiDownload, apiRequest, apiUpload, ensureApiLogin } from "../lib/api";
 import { shortAddress, shortHash } from "../lib/format";
+import { findAnchoredTransaction, inspectAnchorTransaction, sameHex } from "../lib/handover-recovery.mjs";
 import { deliveryDigest, metadataHash } from "../lib/handover.mjs";
 import { sha256File } from "../lib/hash";
 
@@ -25,9 +26,13 @@ const VERSION_STATES = {
   received: { label: "已签收", tone: "success" }
 };
 
-function sameHex(value, expected) {
-  return Boolean(value && expected && value.toLowerCase() === expected.toLowerCase());
-}
+const RECOVERY_MESSAGES = {
+  missing: "钱包 RPC 未查到交易或回执。其他节点仍可能持有该交易，请先查看钱包里的交易记录。",
+  failed: "钱包 RPC 显示原交易执行失败。可重新核对并清除本地交易记录。",
+  pending: "钱包 RPC 仍能查到原交易，已保留交易哈希。请等候确认后再查询。",
+  unverified: "钱包 RPC 返回了交易回执，但链上暂未查到匹配批次。已保留交易哈希，请核对钱包的交易记录。",
+  none: "链上暂未登记此批次。如果钱包中已有待确认交易，请等待出块或填入交易哈希。"
+};
 
 function versionPath(version, action) {
   return `/handover/versions/${encodeURIComponent(version.id)}/${action}`;
@@ -51,7 +56,7 @@ function errorMessage(error, fallback) {
   return error?.shortMessage || error?.message || fallback;
 }
 
-function VersionUpload({ version, parent, disabled, onUpload }) {
+function VersionUpload({ version, parent, draft, disabled, onUpload }) {
   return (
     <form className="card form-stack" onSubmit={(event) => {
       event.preventDefault();
@@ -60,22 +65,22 @@ function VersionUpload({ version, parent, disabled, onUpload }) {
     }}>
       <div className="card-head">
         <div>
-          <h2>上传 v{version} PDF</h2>
-          <p>{parent ? "新版本将引用 v1 的交付承诺。" : "上传后生成待签名的交付记录。"}</p>
+          <h2>{draft ? `替换 v${version} 草稿` : `上传 v${version} PDF`}</h2>
+          <p>{draft ? "重新选择 PDF，并更新标题和版本说明。签署交付后版本冻结。" : parent ? "新版本将引用 v1 的交付承诺。" : "上传后生成待签名的交付记录。"}</p>
         </div>
       </div>
       <Field label="作品标题">
-        <input name="title" className="input" defaultValue={parent?.title || ""} required disabled={disabled} />
+        <input name="title" className="input" defaultValue={draft?.title || parent?.title || ""} required disabled={disabled} />
       </Field>
       <Field label="版本说明">
-        <textarea name="changeNote" className="input textarea" disabled={disabled} />
+        <textarea name="changeNote" className="input textarea" defaultValue={draft?.changeNote || ""} disabled={disabled} />
       </Field>
       <Field label={`v${version} 原件`}>
         <input name="file" type="file" className="input" accept="application/pdf,.pdf" required disabled={disabled} />
       </Field>
       <div className="button-row">
         <button type="submit" className="btn btn-primary" disabled={disabled}>
-          <Icon name="upload" size={16} /> 上传 v{version}
+          <Icon name="upload" size={16} /> {draft ? "替换草稿" : `上传 v${version}`}
         </button>
       </div>
     </form>
@@ -187,6 +192,7 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
   const [preparedBatch, setPreparedBatch] = useState(null);
   const [savedTx, setSavedTx] = useState(null);
   const [manualHash, setManualHash] = useState("");
+  const [recovery, setRecovery] = useState(null);
   const running = useRef(false);
   const active = useRef(false);
   const account = wallet?.account;
@@ -250,11 +256,13 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
   const v1 = versions.find(({ delivery }) => String(delivery.versionNo) === "1");
   const v2 = versions.find(({ delivery }) => String(delivery.versionNo) === "2");
   const isSender = sameHex(account, data?.sender);
+  const draft = isSender && versions.find(({ state }) => state === "draft");
   const isReceiver = sameHex(account, data?.receiver);
   const isAnchor = sameHex(account, data?.anchor);
   const batch = data?.batch || preparedBatch;
   const key = batch && data ? txStorageKey(data, batch) : "";
-  const knownHash = batch ? batch.txHash || (savedTx?.key === key ? savedTx.hash : readStoredTx(key)) : "";
+  const knownHash = batch ? batch.txHash || cachedHash(key) : "";
+  const batchRecovery = recovery?.key === key && recovery.hash === knownHash ? recovery : null;
   const canPrepare = v1?.state === "delivered" && v2?.state === "received";
   const disabled = Boolean(busy || loading);
 
@@ -277,8 +285,8 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
     }
   }
 
-  async function requireNetwork() {
-    const [current, genesis] = await Promise.all([signer.provider.getNetwork(), signer.provider.getBlock(0)]);
+  async function requireNetwork(provider = signer.provider) {
+    const [current, genesis] = await Promise.all([provider.getNetwork(), provider.getBlock(0)]);
     if (current.chainId !== BigInt(domain.chainId) || !sameHex(genesis?.hash, genesisHash)) {
       throw new Error(`请在钱包中选择配置的交付链 RPC（链 ID ${domain.chainId}）。`);
     }
@@ -300,14 +308,14 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
     }, { login: false });
   }
 
-  function upload(form, reset) {
-    run("上传 PDF", async () => {
-      if (v1) form.set("workId", v1.delivery.workId);
-      await apiUpload("/handover/versions", form);
+  function upload(form, reset, draftVersion) {
+    run(draftVersion ? "替换草稿" : "上传 PDF", async () => {
+      if (!draftVersion && v1) form.set("workId", v1.delivery.workId);
+      await apiUpload(draftVersion ? versionPath(draftVersion, "replace") : "/handover/versions", form);
       if (!active.current) return;
       reset();
       reload();
-      notify("PDF 已上传，可以签署交付。");
+      notify(draftVersion ? "草稿已替换，可以签署交付。" : "PDF 已上传，可以签署交付。");
     });
   }
 
@@ -344,15 +352,19 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
     });
   }
 
+  function cachedHash(storageKey) {
+    return savedTx?.key === storageKey ? savedTx.hash : readStoredTx(storageKey);
+  }
+
   function rememberHash(target, hash) {
     const storageKey = txStorageKey(data, target);
-    setSavedTx({ key: storageKey, hash });
     try {
-      if (hash) localStorage.setItem(storageKey, hash);
-      else localStorage.removeItem(storageKey);
+      localStorage.setItem(storageKey, hash);
+      setSavedTx(null);
     } catch {
-      // 存储不可用时仍在本页保留交易哈希。
+      setSavedTx({ key: storageKey, hash });
     }
+    setRecovery(null);
   }
 
   async function confirmBatch(target, hash) {
@@ -368,27 +380,6 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
     notify("批次已锚定，可以导出两版凭证。");
   }
 
-  async function findAnchoredTransaction(contract, target) {
-    let onChain;
-    try {
-      onChain = await contract.getBatch(target.batchId);
-    } catch (failure) {
-      if (failure.code === "BAD_DATA" || failure.code === "CALL_EXCEPTION") {
-        throw new Error("钱包当前 RPC 无法读取交付登记合约，请在钱包中选择交付链的 RPC。");
-      }
-      throw failure;
-    }
-    if (onChain.count === 0n) return "";
-    if (!sameHex(onChain.root, target.root) || onChain.count !== BigInt(target.count) || !sameHex(onChain.anchor, data.anchor)) {
-      throw new Error("链上批次与待确认批次不一致，请核对钱包的交付链 RPC。");
-    }
-    const filter = contract.filters.BatchAnchored(target.batchId, target.root, null, data.anchor);
-    const events = await contract.queryFilter(filter, data.deploymentBlock ?? 0, "latest");
-    const match = events.find((event) => event.args.count === BigInt(target.count));
-    if (!match) throw new Error("批次已上链，但 RPC 未返回登记事件。可粘贴钱包中的交易哈希进行确认。");
-    return match.transactionHash;
-  }
-
   function anchorBatch() {
     run("锚定批次", async () => {
       await requireNetwork();
@@ -399,19 +390,16 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
       });
       setPreparedBatch(target);
       const storageKey = txStorageKey(data, target);
-      const hash = target.txHash || (savedTx?.key === storageKey ? savedTx.hash : readStoredTx(storageKey));
-      if (hash) {
-        await confirmBatch(target, hash);
-        return;
-      }
-
-      const anchoredHash = await findAnchoredTransaction(contract, target);
+      const anchoredHash = await findAnchoredTransaction(contract, target, data);
       if (anchoredHash) {
         rememberHash(target, anchoredHash);
         await confirmBatch(target, anchoredHash);
         return;
       }
 
+      if (target.txHash || cachedHash(storageKey)) {
+        throw new Error("已有锚定交易记录，请先查询链上交易。");
+      }
       if (!active.current) return;
       const tx = await contract.anchorBatch(target.batchId, target.root, target.count);
       rememberHash(target, tx.hash);
@@ -421,37 +409,42 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
       } catch (failure) {
         if (failure.code !== "TRANSACTION_REPLACED") throw failure;
         if (failure.cancelled) {
-          rememberHash(target, "");
-          throw new Error("原锚定交易已被取消或替换，请重新锚定。系统会先检查链上批次。");
+          throw new Error("原锚定交易已被取消或替换。请查询链上交易以核对原交易记录。");
         }
         receipt = failure.receipt;
-        rememberHash(target, receipt.hash);
+        if (receipt) rememberHash(target, receipt.hash);
       }
       if (!receipt) throw new Error("交易仍待确认，可以使用交易哈希重试。");
       await confirmBatch(target, receipt.hash);
     });
   }
 
-  function recoverBatch() {
-    run("查询锚定交易", async () => {
-      await requireNetwork();
-      const contract = new Contract(domain.verifyingContract, data.abi, signer);
-      const hash = await findAnchoredTransaction(contract, batch);
-      if (hash) {
-        rememberHash(batch, hash);
-        await confirmBatch(batch, hash);
+  function recoverBatch(confirmClear = false) {
+    run(confirmClear ? "复查锚定交易" : "查询锚定交易", async () => {
+      setRecovery(null);
+      // Each inspection must reach the wallet RPC, including the check before clearing.
+      const provider = new BrowserProvider(window.ethereum, undefined, { cacheTimeout: -1 });
+      await requireNetwork(provider);
+      const contract = new Contract(domain.verifyingContract, data.abi, provider);
+      const result = await inspectAnchorTransaction(provider, contract, batch, data, knownHash);
+      if (!active.current) return;
+      if (result.state === "anchored") {
+        rememberHash(batch, result.hash);
+        await confirmBatch(batch, result.hash);
         return;
       }
-      if (knownHash) {
-        const receipt = await signer.provider.getTransactionReceipt(knownHash);
-        if (receipt?.status === 0) {
-          rememberHash(batch, "");
-          setManualHash("");
-          throw new Error("原锚定交易执行失败，可以重新发起锚定。");
+      setRecovery({ key, hash: knownHash, state: result.state });
+      if (confirmClear && result.state === batchRecovery?.state && (result.state === "missing" || result.state === "failed")) {
+        const persisted = readStoredTx(key);
+        if (!sameHex(cachedHash(key), knownHash) || (persisted && !sameHex(persisted, knownHash))) {
+          throw new Error("本地锚定交易记录已变更，请重新查询。");
         }
-        throw new Error("链上暂未登记此批次，请在钱包确认交易状态后重试。");
+        if (persisted) localStorage.removeItem(key);
+        setSavedTx(null);
+        setRecovery(null);
+        setManualHash("");
+        notify("已清除本地交易记录，可以继续锚定。");
       }
-      throw new Error("链上暂未登记此批次。若钱包中仍有待确认交易，请等候出块或填入交易哈希。");
     });
   }
 
@@ -530,6 +523,11 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
         <VersionUpload key={v1 ? "v2" : "v1"} parent={v1} version={v1 ? 2 : 1} disabled={disabled} onUpload={upload} />
       ) : null}
 
+      {draft ? (
+        <VersionUpload key={`${draft.id}:${draft.delivery.pdfSha256}:${draft.delivery.metadataHash}`} draft={draft}
+          version={draft.delivery.versionNo} disabled={disabled} onUpload={(form, reset) => upload(form, reset, draft)} />
+      ) : null}
+
       {isAnchor ? (
         <section className="card" aria-label="批次锚定">
           <div className="card-head">
@@ -550,11 +548,21 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
                   </button>
                 ) : null}
                 {batch ? (
-                  <button type="button" className="btn btn-ghost" onClick={recoverBatch} disabled={disabled || !networkReady}>
+                  <button type="button" className="btn btn-ghost" onClick={() => recoverBatch()} disabled={disabled || !networkReady}>
                     <Icon name="search" size={16} /> 查询链上交易
                   </button>
                 ) : null}
               </div>
+              {batchRecovery ? (
+                <div className="inline-alert">
+                  <p role="status">{RECOVERY_MESSAGES[batchRecovery.state]}</p>
+                  {batchRecovery.state === "missing" || batchRecovery.state === "failed" ? (
+                    <button type="button" className="btn btn-warn" onClick={() => recoverBatch(true)} disabled={disabled || !networkReady}>
+                      复查并清除本地交易记录
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
               {batch ? (
                 <form className="inline-alert" onSubmit={(event) => {
                   event.preventDefault();

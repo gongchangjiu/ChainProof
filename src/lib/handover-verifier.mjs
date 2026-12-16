@@ -184,6 +184,10 @@ export async function verifyHandover({ pdf, credential, trust, rpcUrl, parentCre
         same(parentCredential.delivery.workId, credential.delivery.workId), '父版凭证的作品编号或版本不符。');
       const parent = checkLocalSignatures(parentCredential, trust, {});
       requireMatch(parent && same(parent.commitment, credential.delivery.parentCommitment), '父版凭证与 v2 声明的父承诺不一致。');
+      requireMatch(parentCredential.batchId === credential.batchId && same(parentCredential.root, credential.root),
+        'v1 与 v2 必须登记在同一个批次并使用同一个 Merkle 根。');
+      requireMatch(!same(parent.leaf, version.leaf) && same(parentCredential.proof?.[0], version.leaf) &&
+        same(credential.proof?.[0], parent.leaf), '两份凭证的 Merkle 路径必须分别包含另一版本的叶子。');
       checkInclusion(parentCredential, parent);
       candidateParent = parentCredential;
     } catch (error) {
@@ -203,7 +207,7 @@ export async function verifyHandover({ pdf, credential, trust, rpcUrl, parentCre
     if (candidateParent) {
       try {
         await readAnchor(candidateParent, trust, read);
-        checks.parent = result('verified', 'v2 引用的 v1 承诺及其链上登记均已核实。');
+        checks.parent = result('verified', 'v2 引用的 v1 承诺与两版在同一批次的登记均已核实。');
       } catch (error) {
         checks.parent = failure(error, '当前 RPC 无法核对父版登记。');
       }

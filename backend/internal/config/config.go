@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"time"
 )
+
+const DefaultJWTSecret = "dev-secret-change-me"
 
 // Config 汇总后端运行所需的配置，全部来自环境变量，便于本地演示与生产部署。
 type Config struct {
@@ -53,7 +56,7 @@ func Load() Config {
 		ChainID:                 envInt64("CHAIN_ID", 31337),
 		ContractAddress:         env("CONTRACT_ADDRESS", ""),
 		ContractABIPath:         resolvePath(baseDir, env("CONTRACT_ABI_PATH", "../src/deployment.json")),
-		JWTSecret:               env("JWT_SECRET", "dev-secret-change-me"),
+		JWTSecret:               env("JWT_SECRET", DefaultJWTSecret),
 		JWTExpiry:               envDuration("JWT_EXPIRY", 2*time.Hour),
 		UploadDir:               resolvePath(baseDir, env("UPLOAD_DIR", "./data/uploads")),
 		MaxUploadBytes:          envInt64("MAX_UPLOAD_MB", 50) * 1024 * 1024,
@@ -77,6 +80,18 @@ func Load() Config {
 		baseDir, cfg.DatabaseDSN, cfg.WebDir, cfg.UploadDir, cfg.ContractABIPath,
 	)
 	return cfg
+}
+
+// ValidateHandover protects the private PDF routes before the HTTP server starts.
+func (cfg Config) ValidateHandover() error {
+	if strings.TrimSpace(cfg.HandoverDeploymentFile) == "" {
+		return nil
+	}
+	secret := strings.TrimSpace(cfg.JWTSecret)
+	if len(secret) < 32 || strings.EqualFold(secret, DefaultJWTSecret) || strings.EqualFold(secret, "replace-with-random-secret") {
+		return errors.New("JWT_SECRET must be a generated secret of at least 32 bytes when HANDOVER_DEPLOYMENT_FILE is set")
+	}
+	return nil
 }
 
 // resolveBaseDir 确定相对路径的基准目录：在 backend/ 下启动时就是当前目录，

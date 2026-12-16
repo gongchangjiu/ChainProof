@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -125,12 +126,24 @@ try {
   const sender = external ? new Wallet(process.env.HANDOVER_E2E_SENDER_KEY, rpc) : await rpc.getSigner(2);
   const receiver = external ? new Wallet(process.env.HANDOVER_E2E_RECEIVER_KEY, rpc) : await rpc.getSigner(3);
   const anchor = external ? new Wallet(process.env.HANDOVER_E2E_ANCHOR_KEY, rpc) : await rpc.getSigner(deployment.anchor);
-  app = start(executable, [], { cwd: directory, env: {
+  const appEnv = {
     ...process.env, HTTP_PORT: String(httpPort), DATABASE_URL: join(directory, 'handover.db'), CHAIN_RPC_URL: rpcURL,
     CONTRACT_ABI_PATH: join(project, 'src', 'deployment.json'), INDEXER_ENABLED: 'false', REDIS_ADDR: '', WEB_ENABLED: 'false',
     HANDOVER_DEPLOYMENT_FILE: manifest, HANDOVER_RPC_URL: rpcURL, HANDOVER_SENDER_ADDRESS: sender.address,
-    HANDOVER_RECEIVER_ADDRESS: receiver.address, JWT_SECRET: 'local-isolated-test-only',
-  } });
+    HANDOVER_RECEIVER_ADDRESS: receiver.address,
+  };
+  for (const JWT_SECRET of ['', 'dev-secret-change-me', 'replace-with-random-secret']) {
+    const rejected = start(executable, [], { cwd: directory, env: { ...appEnv, JWT_SECRET } });
+    try {
+      const { code, output: diagnostics } = await Promise.race([rejected.done, delay(5000, null, { ref: false })]);
+      assert.equal(code, 1);
+      assert.match(diagnostics, /JWT_SECRET must be a generated secret/);
+    } finally {
+      await stop(rejected);
+    }
+  }
+  console.log('科研交接拒绝使用缺失、默认和占位 JWT 密钥：通过');
+  app = start(executable, [], { cwd: directory, env: { ...appEnv, JWT_SECRET: randomBytes(32).toString('hex') } });
   await waitFor(`${apiURL}/health`, app);
   const senderToken = await login(sender);
   const receiverToken = await login(receiver);

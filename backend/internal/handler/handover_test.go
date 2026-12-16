@@ -67,12 +67,12 @@ func TestHandoverHTTPFlow(t *testing.T) {
 	}
 	const firstPDF = "%PDF-1.4\noriginal\n%%EOF"
 	const secondPDF = "%PDF-1.4\nrevised\n%%EOF"
-	upload := func(pdf, workID, token string, status int) handoverVersionView {
+	writePDF := func(path, pdf, title, note, workID, token string, status int) handoverVersionView {
 		t.Helper()
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)
-		_ = form.WriteField("title", "课题论文")
-		_ = form.WriteField("changeNote", "修订说明")
+		_ = form.WriteField("title", title)
+		_ = form.WriteField("changeNote", note)
 		_ = form.WriteField("workId", workID)
 		part, err := form.CreateFormFile("file", "paper.pdf")
 		if err != nil {
@@ -80,21 +80,44 @@ func TestHandoverHTTPFlow(t *testing.T) {
 		}
 		_, _ = part.Write([]byte(pdf))
 		_ = form.Close()
-		request := httptest.NewRequest("POST", base+"/versions", &body)
+		request := httptest.NewRequest("POST", base+path, &body)
 		request.Header.Set("Content-Type", form.FormDataContentType())
 		request.Header.Set("Authorization", "Bearer "+token)
 		response := httptest.NewRecorder()
 		server.Router().ServeHTTP(response, request)
 		if response.Code != status {
-			t.Fatalf("upload: got %d want %d: %s", response.Code, status, response.Body)
+			t.Fatalf("POST %s: got %d want %d: %s", path, response.Code, status, response.Body)
 		}
 		var result handoverVersionView
-		if status == 201 {
+		if status == 201 || status == 200 {
 			if err := json.Unmarshal(decodeEnvelope(t, response).Data, &result); err != nil {
 				t.Fatal(err)
 			}
 		}
 		return result
+	}
+	upload := func(pdf, workID, token string, status int) handoverVersionView {
+		t.Helper()
+		return writePDF("/versions", pdf, "课题论文", "修订说明", workID, token, status)
+	}
+	const replacementPDF = "%PDF-1.4\nreplacement\n%%EOF"
+	replace := func(path, pdf, token string, status int) handoverVersionView {
+		t.Helper()
+		return writePDF(path+"/replace", pdf, "更正论文", "更正说明", common.HexToHash("0x9999").Hex(), token, status)
+	}
+	assertDraftReplacement := func(before, after handoverVersionView) {
+		t.Helper()
+		metadata, err := handover.MetadataHash("更正论文", "更正说明")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantDelivery := before.Delivery
+		wantDelivery.PDFSHA256 = handover.PDFHash([]byte(replacementPDF))
+		wantDelivery.MetadataHash = metadata
+		if after.ID != before.ID || after.Delivery != wantDelivery || after.State != "draft" ||
+			after.Title != "更正论文" || after.ChangeNote != "更正说明" || after.Commitment != "" || after.BatchID != "" || after.Anchored {
+			t.Fatalf("replacement response: got %+v; want draft %d with delivery %+v", after, before.ID, wantDelivery)
+		}
 	}
 	signature := func(digest common.Hash, key *ecdsa.PrivateKey) map[string]string {
 		t.Helper()
@@ -111,21 +134,47 @@ func TestHandoverHTTPFlow(t *testing.T) {
 	v1Path := "/versions/" + strconv.FormatUint(v1.ID, 10)
 	jsonRequest("GET", v1Path+"/file", receiverToken, nil, 403)
 	upload(secondPDF, v1.Delivery.WorkID.Hex(), senderToken, 409)
-	digest, err := handover.DeliveryDigest(domain, v1.Delivery)
+	originalDigest, err := handover.DeliveryDigest(domain, v1.Delivery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replace(v1Path, replacementPDF, outsiderToken, 403)
+	replace(v1Path, replacementPDF, anchorToken, 403)
+	replace(v1Path, replacementPDF, receiverToken, 403)
+	replace(v1Path, "not a PDF", senderToken, 400)
+	if response := jsonRequest("GET", v1Path+"/file", senderToken, nil, 200); response.Body.String() != firstPDF {
+		t.Fatal("rejected replacement changed v1 PDF")
+	}
+	replacedV1 := replace(v1Path, replacementPDF, senderToken, 200)
+	assertDraftReplacement(v1, replacedV1)
+	jsonRequest("POST", v1Path+"/delivery", senderToken, signature(originalDigest, senderKey), 400)
+	digest, err := handover.DeliveryDigest(domain, replacedV1.Delivery)
 	if err != nil {
 		t.Fatal(err)
 	}
 	jsonRequest("POST", v1Path+"/delivery", senderToken, signature(digest, receiverKey), 400)
 	jsonRequest("POST", v1Path+"/delivery", senderToken, signature(digest, senderKey), 200)
+	replace(v1Path, firstPDF, senderToken, 409)
 	jsonRequest("POST", v1Path+"/delivery", senderToken, signature(digest, senderKey), 200)
 	jsonRequest("POST", v1Path+"/receipt", receiverToken, signature(digest, receiverKey), 409)
 	jsonRequest("GET", v1Path+"/credential", senderToken, nil, 409)
-	if response := jsonRequest("GET", v1Path+"/file", receiverToken, nil, 200); response.Body.String() != firstPDF {
+	if response := jsonRequest("GET", v1Path+"/file", receiverToken, nil, 200); response.Body.String() != replacementPDF {
 		t.Fatal("wrong PDF")
 	}
 	v2 := upload(secondPDF, v1.Delivery.WorkID.Hex(), senderToken, 201)
 	v2Path := "/versions/" + strconv.FormatUint(v2.ID, 10)
-	digest, err = handover.DeliveryDigest(domain, v2.Delivery)
+	originalDigest, err = handover.DeliveryDigest(domain, v2.Delivery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalReceipt, err := handover.ReceiptDigest(domain, originalDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacedV2 := replace(v2Path, replacementPDF, senderToken, 200)
+	assertDraftReplacement(v2, replacedV2)
+	jsonRequest("POST", v2Path+"/delivery", senderToken, signature(originalDigest, senderKey), 400)
+	digest, err = handover.DeliveryDigest(domain, replacedV2.Delivery)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,8 +184,11 @@ func TestHandoverHTTPFlow(t *testing.T) {
 	}
 	jsonRequest("POST", v2Path+"/receipt", receiverToken, signature(receipt, receiverKey), 409)
 	jsonRequest("POST", v2Path+"/delivery", senderToken, signature(digest, senderKey), 200)
+	replace(v2Path, secondPDF, senderToken, 409)
+	jsonRequest("POST", v2Path+"/receipt", receiverToken, signature(originalReceipt, receiverKey), 400)
 	jsonRequest("POST", v2Path+"/receipt", senderToken, signature(receipt, receiverKey), 403)
 	jsonRequest("POST", v2Path+"/receipt", receiverToken, signature(receipt, receiverKey), 200)
+	replace(v2Path, secondPDF, senderToken, 409)
 	ids := map[string]any{"versionIds": []uint64{v1.ID, v2.ID}}
 	jsonRequest("POST", "/batches", anchorToken, ids, 200)
 	jsonRequest("POST", "/batches", anchorToken, ids, 200)

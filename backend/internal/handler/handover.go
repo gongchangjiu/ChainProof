@@ -83,6 +83,7 @@ func (s *Server) handoverRoutes(group *gin.RouterGroup) {
 	})
 	group.GET("", s.handoverList)
 	group.POST("/versions", rateLimit(20, time.Minute), s.handoverUpload)
+	group.POST("/versions/:id/replace", rateLimit(20, time.Minute), s.handoverReplace)
 	group.GET("/versions/:id/file", s.handoverFile)
 	group.POST("/versions/:id/delivery", s.handoverSign(false))
 	group.POST("/versions/:id/receipt", s.handoverSign(true))
@@ -164,44 +165,13 @@ func (s *Server) handoverUpload(c *gin.Context) {
 		fail(c, 403, 40301, "仅交付方可上传版本")
 		return
 	}
-	limit := s.cfg.MaxUploadBytes
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit+(1<<16))
-	form, err := c.MultipartForm()
-	if err != nil {
-		fail(c, 400, 40001, "无法读取上传文件")
+	version, ok := s.readHandoverPDF(c)
+	if !ok {
 		return
 	}
-	defer form.RemoveAll()
-	file, err := c.FormFile("file")
-	if err != nil || file.Size > limit {
-		fail(c, 400, 40001, "请选择大小合规的 PDF 文件")
-		return
-	}
-	input, err := file.Open()
-	if err != nil {
-		fail(c, 400, 40001, "无法打开上传文件")
-		return
-	}
-	defer input.Close()
-	pdf, err := io.ReadAll(io.LimitReader(input, limit+1))
-	if err != nil || int64(len(pdf)) > limit || !bytes.HasPrefix(pdf, []byte("%PDF-")) {
-		fail(c, 400, 40001, "PDF 格式或大小不符合要求")
-		return
-	}
-	title, note, err := handover.NormalizeMetadata(c.PostForm("title"), c.PostForm("changeNote"))
-	if err != nil || strings.TrimSpace(title) == "" || len(title) > 512 || len(note) > 4096 {
-		fail(c, 400, 40001, "请填写标题并检查元数据长度")
-		return
-	}
-	metadataHash, err := handover.MetadataHash(title, note)
-	if err != nil {
-		fail(c, 400, 40001, "版本元数据无效")
-		return
-	}
-	version := model.HandoverVersion{Scope: h.scope(), Number: 1, Title: title, ChangeNote: note,
-		PDF: pdf, PDFSHA256: handover.PDFHash(pdf).Hex(), MetadataHash: metadataHash.Hex()}
+	version.Scope, version.Number = h.scope(), 1
 	workID := c.PostForm("workId")
-	err = s.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+	err := s.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		if workID == "" {
 			var id common.Hash
 			if _, err := rand.Read(id[:]); err != nil {
@@ -230,6 +200,85 @@ func (s *Server) handoverUpload(c *gin.Context) {
 		return
 	}
 	respondCreated(c, h.versionView(version, model.HandoverBatch{}))
+}
+
+func (s *Server) readHandoverPDF(c *gin.Context) (model.HandoverVersion, bool) {
+	var version model.HandoverVersion
+	limit := s.cfg.MaxUploadBytes
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit+(1<<16))
+	form, err := c.MultipartForm()
+	if err != nil {
+		fail(c, 400, 40001, "无法读取上传文件")
+		return version, false
+	}
+	defer form.RemoveAll()
+	file, err := c.FormFile("file")
+	if err != nil || file.Size > limit {
+		fail(c, 400, 40001, "请选择大小合规的 PDF 文件")
+		return version, false
+	}
+	input, err := file.Open()
+	if err != nil {
+		fail(c, 400, 40001, "无法打开上传文件")
+		return version, false
+	}
+	defer input.Close()
+	pdf, err := io.ReadAll(io.LimitReader(input, limit+1))
+	if err != nil || int64(len(pdf)) > limit || !bytes.HasPrefix(pdf, []byte("%PDF-")) {
+		fail(c, 400, 40001, "PDF 格式或大小不符合要求")
+		return version, false
+	}
+	title, note, err := handover.NormalizeMetadata(c.PostForm("title"), c.PostForm("changeNote"))
+	if err != nil || strings.TrimSpace(title) == "" || len(title) > 512 || len(note) > 4096 {
+		fail(c, 400, 40001, "请填写标题并检查元数据长度")
+		return version, false
+	}
+	metadataHash, err := handover.MetadataHash(title, note)
+	if err != nil {
+		fail(c, 400, 40001, "版本元数据无效")
+		return version, false
+	}
+	version.Title, version.ChangeNote = title, note
+	version.PDF, version.PDFSHA256, version.MetadataHash = pdf, handover.PDFHash(pdf).Hex(), metadataHash.Hex()
+	return version, true
+}
+
+const handoverDraftCondition = "coalesce(length(sender_signature), 0) = 0 AND coalesce(length(receipt_signature), 0) = 0"
+
+func (s *Server) handoverReplace(c *gin.Context) {
+	h := s.handover
+	if handoverWallet(c) != h.sender {
+		fail(c, 403, 40301, "仅交付方可替换草稿")
+		return
+	}
+	id, ok := handoverID(c)
+	if !ok {
+		return
+	}
+	replacement, ok := s.readHandoverPDF(c)
+	if !ok {
+		return
+	}
+	var version model.HandoverVersion
+	err := s.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&model.HandoverVersion{}).Where("scope = ? AND id = ?", h.scope(), id).
+			Where(handoverDraftCondition).Select("Title", "ChangeNote", "PDF", "PDFSHA256", "MetadataHash").Updates(replacement)
+		if result.Error != nil {
+			return result.Error
+		}
+		if err := tx.Omit("pdf").Where("scope = ? AND id = ?", h.scope(), id).First(&version).Error; err != nil {
+			return err
+		}
+		if result.RowsAffected != 1 {
+			return errHandoverConflict
+		}
+		return nil
+	})
+	if err != nil {
+		handoverWriteError(c, err)
+		return
+	}
+	respondOK(c, h.versionView(version, model.HandoverBatch{}))
 }
 
 var errHandoverConflict = errors.New("handover state conflict")
@@ -335,7 +384,20 @@ func (s *Server) handoverSign(receipt bool) gin.HandlerFunc {
 				version.Commitment, version.Leaf = proof.Commitment.Hex(), proof.Leaf.Hex()
 				changes["commitment"], changes["leaf"] = version.Commitment, version.Leaf
 			}
-			return tx.Model(&version).Updates(changes).Error
+			// Only save a signature for the version content that was just verified.
+			write := tx.Model(&version).Where(&model.HandoverVersion{
+				Scope: h.scope(), PDFSHA256: version.PDFSHA256, MetadataHash: version.MetadataHash,
+			}, "Scope", "PDFSHA256", "MetadataHash")
+			if receipt {
+				write = write.Where("sender_signature = ? AND coalesce(length(receipt_signature), 0) = 0", version.SenderSignature)
+			} else {
+				write = write.Where(handoverDraftCondition)
+			}
+			result := write.Updates(changes)
+			if result.Error == nil && result.RowsAffected != 1 {
+				return errHandoverConflict
+			}
+			return result.Error
 		})
 		if errors.Is(err, invalid) {
 			fail(c, 400, 40001, "签名与版本或钱包不匹配")
