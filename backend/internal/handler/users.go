@@ -106,7 +106,7 @@ func (s *Server) upsertStudentProfile(c *gin.Context) {
 			Status:        "active",
 		}
 	}
-	// 只更新请求中出现的字段，避免教师同步姓名/备注时清空学生自己维护的学号。
+	// 只更新请求中出现的字段，避免项目负责人同步姓名/备注时清空研究者自己维护的学号。
 	if request.Name != nil {
 		user.Name = strings.TrimSpace(*request.Name)
 	}
@@ -119,11 +119,11 @@ func (s *Server) upsertStudentProfile(c *gin.Context) {
 
 	if user.ID == 0 {
 		if err := s.db.Create(&user).Error; err != nil {
-			fail(c, http.StatusInternalServerError, 50001, "创建学生资料失败")
+			fail(c, http.StatusInternalServerError, 50001, "创建研究者资料失败")
 			return
 		}
 	} else if err := s.db.Save(&user).Error; err != nil {
-		fail(c, http.StatusInternalServerError, 50001, "更新学生资料失败")
+		fail(c, http.StatusInternalServerError, 50001, "更新研究者资料失败")
 		return
 	}
 

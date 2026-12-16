@@ -99,7 +99,7 @@ export default function Similarity({ readContract, wallet, notify }) {
     }
 
     if (useServer && !wallet) {
-      setError("服务端查重要求先连接钱包并登录后端");
+      setError("服务端内容比对要求先连接钱包并登录后端");
       return;
     }
 
@@ -180,14 +180,14 @@ export default function Similarity({ readContract, wallet, notify }) {
         <div className="card-head">
           <div>
             <h2>内容相似度 + 链上时间</h2>
-            <p>先用 5-gram 字符片段做本地比对，再叠加链上存证时间</p>
+            <p>先用 5-gram 字符片段做本地比对，再叠加链上留证时间</p>
           </div>
           <Badge tone="info">演示级算法</Badge>
         </div>
 
         <p className="muted">
-          这个页面用于展示“查重联动”的接口位置：生产环境可以替换为学校查重服务或第三方 API。
-          当前算法在浏览器本地运行，文件不会上传；结果只作为人工核查线索，不构成抄袭认定。
+          这个页面用于展示“内容比对服务”的接口位置：生产环境可以替换为机构内容比对服务或第三方 API。
+          当前算法在浏览器本地运行，文件不会上传；结果只作为人工核查线索，不构成学术不端认定。
         </p>
       </div>
 
@@ -289,10 +289,10 @@ export default function Similarity({ readContract, wallet, notify }) {
               setError("");
             }}
           />
-          <span>使用服务端查重（会上传两份文本到后端归档）</span>
+          <span>使用服务端内容比对（会上传两份文本到后端归档）</span>
         </label>
         {useServer && !wallet ? (
-          <p className="muted small">服务端查重要求先连接钱包并登录后端。</p>
+          <p className="muted small">服务端内容比对要求先连接钱包并登录后端。</p>
         ) : null}
       </div>
 
@@ -318,7 +318,7 @@ export default function Similarity({ readContract, wallet, notify }) {
               <p>{verdict.text}</p>
               <span className="muted small">
                 {result.source === "server"
-                  ? "服务端查重 · 两份文本已上传到后端归档"
+                  ? "服务端内容比对 · 两份文本已上传到后端归档"
                   : "本地比对 · 文件未上传"}
               </span>
             </div>
@@ -383,7 +383,7 @@ export default function Similarity({ readContract, wallet, notify }) {
                       {shortAddress(result.recordA.submitter)}
                     </p>
                   ) : (
-                    <p className="muted">尚未在链上找到该哈希的存证记录</p>
+                    <p className="muted">尚未在链上找到该哈希的留证记录</p>
                   )}
                 </div>
               </div>
@@ -401,7 +401,7 @@ export default function Similarity({ readContract, wallet, notify }) {
                       {shortAddress(result.recordB.submitter)}
                     </p>
                   ) : (
-                    <p className="muted">尚未在链上找到该哈希的存证记录</p>
+                    <p className="muted">尚未在链上找到该哈希的留证记录</p>
                   )}
                 </div>
               </div>
@@ -411,10 +411,10 @@ export default function Similarity({ readContract, wallet, notify }) {
               <Icon name="link" size={16} />
               <p>
                 {result.recordA && result.recordB
-                  ? `两份文件都已存证，${earlier === "A" ? "文件 A" : earlier === "B" ? "文件 B" : "两者"}的区块时间更早。内容相似度 ${result.jaccard}%，可结合时间线进行人工核查。`
+                  ? `两份文件都已留证，${earlier === "A" ? "文件 A" : earlier === "B" ? "文件 B" : "两者"}的区块时间更早。内容相似度 ${result.jaccard}%，可结合时间线进行人工核查。`
                   : result.recordA || result.recordB
-                    ? "其中一份文件尚未存证。若要固定时间证据，建议先对未存证的文件提交存证。"
-                    : "两份文件都尚未存证。当前只有内容比对结果，还没有可信时间证据。"}
+                    ? "其中一份文件尚未留证。若要固定时间证据，建议先对未留证的文件提交留证。"
+                    : "两份文件都尚未留证。当前只有内容比对结果，还没有可信时间证据。"}
               </p>
             </div>
           </div>

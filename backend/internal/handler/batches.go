@@ -74,11 +74,11 @@ func (s *Server) prepareBatch(c *gin.Context) {
 
 	var submissions []model.Submission
 	if err := query.Order("chain_submission_id ASC").Find(&submissions).Error; err != nil {
-		fail(c, http.StatusInternalServerError, 50001, "查询提交失败")
+		fail(c, http.StatusInternalServerError, 50001, "查询留证记录失败")
 		return
 	}
 	if len(submissions) == 0 {
-		fail(c, http.StatusBadRequest, 40001, "没有可锚定的提交记录")
+		fail(c, http.StatusBadRequest, 40001, "没有可锚定的留证记录")
 		return
 	}
 
@@ -92,19 +92,19 @@ func (s *Server) prepareBatch(c *gin.Context) {
 			}
 		}
 		if chainAssignmentID == 0 {
-			fail(c, http.StatusBadRequest, 40001, fmt.Sprintf("提交 #%d 缺少链上作业编号，请等待索引同步", submission.ChainSubmissionID))
+			fail(c, http.StatusBadRequest, 40001, fmt.Sprintf("留证记录 #%d 缺少链上成果任务编号，请等待索引同步", submission.ChainSubmissionID))
 			return
 		}
 		if submission.BlockTime.IsZero() {
-			fail(c, http.StatusBadRequest, 40001, fmt.Sprintf("提交 #%d 缺少区块时间，请等待索引同步", submission.ChainSubmissionID))
+			fail(c, http.StatusBadRequest, 40001, fmt.Sprintf("留证记录 #%d 缺少区块时间，请等待索引同步", submission.ChainSubmissionID))
 			return
 		}
 		if !hashPattern.MatchString(submission.FileHash) {
-			fail(c, http.StatusBadRequest, 40001, fmt.Sprintf("提交 #%d 的文件哈希格式不正确", submission.ChainSubmissionID))
+			fail(c, http.StatusBadRequest, 40001, fmt.Sprintf("留证记录 #%d 的文件哈希格式不正确", submission.ChainSubmissionID))
 			return
 		}
 		if !common.IsHexAddress(submission.Submitter) {
-			fail(c, http.StatusBadRequest, 40001, fmt.Sprintf("提交 #%d 的提交者地址不正确", submission.ChainSubmissionID))
+			fail(c, http.StatusBadRequest, 40001, fmt.Sprintf("留证记录 #%d 的留证者地址不正确", submission.ChainSubmissionID))
 			return
 		}
 
@@ -325,8 +325,8 @@ type submissionReader interface {
 	SubmissionByID(context.Context, uint64) (*chain.Submission, error)
 }
 
-// validateManifestEntries 确认清单中的每个提交都真实存在于链上，且字段与链上记录一致。
-// 仅校验 Merkle root 无法阻止教师为不存在的提交伪造“可验证”证明。
+// validateManifestEntries 确认清单中的每条留证记录都真实存在于链上，且字段与链上记录一致。
+// 仅校验 Merkle root 无法阻止项目负责人为不存在的留证记录伪造“可验证”证明。
 func validateManifestEntries(ctx context.Context, reader submissionReader, items []merkle.ManifestEntry) error {
 	seen := make(map[uint64]struct{}, len(items))
 	for _, item := range items {
@@ -337,19 +337,19 @@ func validateManifestEntries(ctx context.Context, reader submissionReader, items
 
 		onChain, err := reader.SubmissionByID(ctx, item.SubmissionID)
 		if err != nil {
-			return fmt.Errorf("读取链上提交 #%d 失败: %w", item.SubmissionID, err)
+			return fmt.Errorf("读取链上留证记录 #%d 失败: %w", item.SubmissionID, err)
 		}
 		if onChain == nil {
-			return fmt.Errorf("清单条目 #%d 不是链上真实提交", item.SubmissionID)
+			return fmt.Errorf("清单条目 #%d 不是链上真实留证记录", item.SubmissionID)
 		}
 		if onChain.AssignmentID != item.AssignmentID {
-			return fmt.Errorf("清单条目 #%d 的作业编号与链上不一致", item.SubmissionID)
+			return fmt.Errorf("清单条目 #%d 的成果任务编号与链上不一致", item.SubmissionID)
 		}
 		if !strings.EqualFold(onChain.FileHash, item.FileHash) {
 			return fmt.Errorf("清单条目 #%d 的文件哈希与链上不一致", item.SubmissionID)
 		}
 		if !strings.EqualFold(onChain.Submitter, item.Submitter) {
-			return fmt.Errorf("清单条目 #%d 的提交者与链上不一致", item.SubmissionID)
+			return fmt.Errorf("清单条目 #%d 的留证者与链上不一致", item.SubmissionID)
 		}
 		if onChain.Timestamp != item.Timestamp {
 			return fmt.Errorf("清单条目 #%d 的时间戳与链上不一致", item.SubmissionID)
@@ -416,7 +416,7 @@ func (s *Server) verifyBatch(c *gin.Context) {
 	if request.SubmissionID != nil {
 		manifest, err := s.loadManifest(batch.ID)
 		if err != nil {
-			fail(c, http.StatusNotFound, 40401, "该批次没有保存清单，无法按提交 ID 验证")
+			fail(c, http.StatusNotFound, 40401, "该批次没有保存清单，无法按留证记录 ID 验证")
 			return
 		}
 		found := false
@@ -430,7 +430,7 @@ func (s *Server) verifyBatch(c *gin.Context) {
 			}
 		}
 		if !found {
-			fail(c, http.StatusNotFound, 40401, "该提交不在当前批次中")
+			fail(c, http.StatusNotFound, 40401, "该留证记录不在当前批次中")
 			return
 		}
 	}

@@ -221,7 +221,7 @@ func (s *Server) deleteFile(c *gin.Context) {
 	}
 
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		// 解除提交索引对文件的引用，避免留下悬空 file_id。
+		// 解除留证索引对文件的引用，避免留下悬空 file_id。
 		if err := tx.Model(&model.Submission{}).
 			Where("file_id = ?", asset.ID).
 			Update("file_id", nil).Error; err != nil {

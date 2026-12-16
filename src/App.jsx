@@ -201,7 +201,7 @@ export default function App() {
 
     const handleAccounts = (accounts) => {
       if (manualDisconnectRef.current) return;
-      // 切号瞬间先降权并离开教师页，避免子页面用旧角色发请求。
+      // 切号瞬间先降权并离开项目负责人页，避免子页面用旧角色发请求。
       setRoles({ teacher: false, student: false });
       setRolesFor("");
       const nextAccount = accounts?.[0]?.toLowerCase();
@@ -261,7 +261,7 @@ export default function App() {
     return <SetupScreen onOpenHandover={() => handleTabChange("handover")} />;
   }
 
-  const wrongNetwork = Boolean(!isHandover && wallet && wallet.chainId !== EXPECTED_CHAIN_ID);
+  const wrongNetwork = Boolean(wallet && wallet.chainId !== EXPECTED_CHAIN_ID);
 
   return (
     <div className="app-shell">
@@ -298,8 +298,8 @@ export default function App() {
                 <strong>无法读取链上数据</strong>
                 <p>{data.error}</p>
                 <p className="alert-hint">
-                  请确认链节点可访问（本地演示：<code>npm run chain</code>）并完成部署（
-                  <code>npm run deploy:local</code>）。
+                  请确认本地链节点可访问；演示环境请在 GoLand 保持 Handover 1 - Chain 运行，
+                  并执行一次 Handover 2 - Prepare 部署两套合约、构建前端后再刷新。
                 </p>
               </div>
               <button type="button" className="btn btn-ghost" onClick={refresh}>

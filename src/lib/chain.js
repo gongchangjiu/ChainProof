@@ -7,7 +7,7 @@ export const CONTRACT_ADDRESS = deployment.address || "";
 export const CONTRACT_ABI = deployment.abi || [];
 export const CHAIN_NAME =
   deployment.chainName ||
-  (deployment.network === "localhost" ? "Hardhat Local" : deployment.network || "存证链");
+  (deployment.network === "localhost" ? "Hardhat Local" : deployment.network || "留证链");
 export const DEPLOYMENT = deployment;
 
 export const hasDeployment =

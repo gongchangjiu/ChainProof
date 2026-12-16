@@ -192,7 +192,7 @@ func (s *Server) authMe(c *gin.Context) {
 }
 
 // reconcileChainTeacherRole 以链上 TEACHER_ROLE 为最终依据，修正后端角色。
-// 这样通过 Remix/Hardhat 在链上授权的教师也能使用教师接口，而链上被撤销的教师会被降级。
+// 这样通过 Remix/Hardhat 在链上授权的项目负责人也能使用相应接口，而链上被撤销权限的项目负责人会被降级。
 func (s *Server) reconcileChainTeacherRole(user *model.User) {
 	if s.chain == nil || user == nil || user.Role == "admin" {
 		return
@@ -283,7 +283,7 @@ func (s *Server) updateMe(c *gin.Context) {
 	}
 
 	if user.Role == "student" && (request.Name != nil || request.StudentNo != nil) {
-		fail(c, http.StatusForbidden, 40301, "学生姓名和学号由教师维护，不能自行修改")
+		fail(c, http.StatusForbidden, 40301, "研究者姓名和成员编号由项目负责人维护，不能自行修改")
 		return
 	}
 

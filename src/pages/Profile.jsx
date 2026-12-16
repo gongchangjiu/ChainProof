@@ -11,9 +11,9 @@ const EMPTY_FORM = {
 };
 
 function roleLabel(role) {
-  if (role === "teacher") return "教师";
+  if (role === "teacher") return "项目负责人";
   if (role === "admin") return "管理员";
-  return "学生";
+  return "研究者";
 }
 
 function formatTime(value) {
@@ -136,10 +136,10 @@ export default function Profile({ wallet, roles, notify }) {
         <div className="card-head">
           <div>
             <h2>个人资料</h2>
-            <p>姓名、学号、邮箱与院系只保存在后端，不上链；链上身份仍以钱包地址为准。</p>
+            <p>姓名、成员编号、邮箱与院系只保存在后端，不上链；链上身份仍以钱包地址为准。</p>
           </div>
           <Badge tone={roles?.teacher ? "success" : "info"}>
-            {roles?.teacher ? "教师权限" : "学生/访客"}
+            {roles?.teacher ? "项目负责人权限" : "研究者/访客"}
           </Badge>
         </div>
 
@@ -175,9 +175,9 @@ export default function Profile({ wallet, roles, notify }) {
                     {roleLabel(profile?.role)}
                   </Badge>
                   {profile?.chainAuthorized ? (
-                    <Badge tone="success">链上学生角色</Badge>
+                    <Badge tone="success">链上研究者角色</Badge>
                   ) : (
-                    <Badge tone="neutral">未获链上学生角色</Badge>
+                    <Badge tone="neutral">未获链上研究者角色</Badge>
                   )}
                 </div>
               </div>
@@ -190,7 +190,7 @@ export default function Profile({ wallet, roles, notify }) {
             <form className="form-stack" onSubmit={handleSubmit}>
               <Field
                 label="姓名"
-                hint={roles?.teacher ? "教师可自行维护" : "由教师通过名单维护，学生不能自行修改"}
+                hint={roles?.teacher ? "项目负责人可自行维护" : "由项目负责人通过名单维护，研究者不能自行修改"}
               >
                 <input
                   className="input"
@@ -201,8 +201,8 @@ export default function Profile({ wallet, roles, notify }) {
                 />
               </Field>
               <Field
-                label="学号 / 工号"
-                hint={roles?.teacher ? "教师可自行维护" : "由教师通过名单维护"}
+                label="成员编号"
+                hint={roles?.teacher ? "项目负责人可自行维护" : "由项目负责人通过名单维护"}
               >
                 <input
                   className="input"
@@ -267,7 +267,7 @@ export default function Profile({ wallet, roles, notify }) {
 
       {stats ? (
         <section className="stats-grid">
-          <StatCard label="我的存证" value={stats.submissions ?? 0} icon="shield" tone="indigo" />
+          <StatCard label="我的留证" value={stats.submissions ?? 0} icon="shield" tone="indigo" />
           <StatCard label="逾期提交" value={stats.late ?? 0} icon="clock" tone="amber" />
           <StatCard label="重复哈希" value={stats.duplicate ?? 0} icon="alert" tone="rose" />
         </section>

@@ -144,7 +144,7 @@ export default function Batches({
       return;
     }
     if (!roles.teacher) {
-      notify("只有教师可以锚定批次", "error");
+      notify("只有项目负责人可以锚定批次", "error");
       return;
     }
     if (wallet.chainId !== EXPECTED_CHAIN_ID) {
@@ -152,7 +152,7 @@ export default function Batches({
       return;
     }
     if (submissions.length === 0) {
-      setError("当前没有存证记录，无法生成批次");
+      setError("当前没有留证记录，无法生成批次");
       return;
     }
 
@@ -402,9 +402,9 @@ export default function Batches({
       {!roles.teacher ? (
         <div className="alert alert-info">
           <div>
-            <strong>批次锚定由教师执行</strong>
+            <strong>批次锚定由项目负责人执行</strong>
             <p>
-              学生可以查看批次与验证证明。教师可以把多条提交构造成 Merkle 树，只把根写入链上。
+              研究者可以查看批次与验证证明。项目负责人可以把多条提交构造成 Merkle 树，只把根写入链上。
             </p>
           </div>
           <Badge tone="neutral">只读</Badge>
@@ -419,8 +419,8 @@ export default function Batches({
           </span>
           <h1>一次交易，锚定全部记录</h1>
           <p>
-            把当前所有存证记录构造成 Merkle 树，只把根写入链上。每条记录都有一份 Merkle
-            Proof，可以独立证明自己属于这个批次，显著降低批量存证成本。
+            把当前所有留证记录构造成 Merkle 树，只把根写入链上。每条记录都有一份 Merkle
+            Proof，可以独立证明自己属于这个批次，显著降低批量留证成本。
           </p>
 
           <div className="batch-actions">
@@ -463,7 +463,7 @@ export default function Batches({
 
           {error ? <p className="form-error">{error}</p> : null}
           {!roles.teacher ? (
-            <p className="muted small">当前账户不是教师，无法发起锚定。</p>
+            <p className="muted small">当前账户不是项目负责人，无法发起锚定。</p>
           ) : null}
           {allAnchored ? (
             <p className="muted small">
@@ -503,7 +503,7 @@ export default function Batches({
           <EmptyState
             icon="layers"
             title="还没有锚定批次"
-            description="教师账户点击上方按钮，把当前全部存证记录构造成 Merkle 批次。"
+            description="项目负责人账户点击上方按钮，把当前全部留证记录构造成 Merkle 批次。"
           />
         </div>
       ) : (

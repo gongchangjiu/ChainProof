@@ -181,7 +181,7 @@ export async function loginWithWallet(wallet) {
 
 export function ensureApiLogin(wallet) {
   const currentAddress = String(wallet?.account || "").toLowerCase();
-  // 并发请求（如统计页同时拉总览/作业/学生）共享同一个登录 Promise，避免多次弹签名。
+  // 并发请求（如统计页同时拉总览/成果任务/研究者）共享同一个登录 Promise，避免多次弹签名。
   if (loginPromise && loginPromiseAddress === currentAddress) {
     return loginPromise;
   }

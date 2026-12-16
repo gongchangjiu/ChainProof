@@ -168,12 +168,12 @@ export default function Assignments({
       return;
     }
     if (!roles.teacher) {
-      notify("只有教师可以创建作业", "error");
+      notify("只有项目负责人可以创建成果任务", "error");
       return;
     }
     if (!ensureExpectedChain()) return;
     if (!title.trim() || !course.trim()) {
-      setError("请填写作业名称和课程名称");
+      setError("请填写成果任务名称和项目名称");
       return;
     }
 
@@ -200,7 +200,7 @@ export default function Assignments({
     try {
       const tx = await contract.createAssignment(title.trim(), course.trim(), deadlineTs);
       await tx.wait();
-      notify("作业已创建", "success");
+      notify("成果任务已创建", "success");
       setTitle("");
       setCourse("");
       setDeadline("");
@@ -217,14 +217,14 @@ export default function Assignments({
 
   async function toggleActive(assignment) {
     if (!contract || !roles.teacher) {
-      notify("只有教师可以修改作业状态", "error");
+      notify("只有项目负责人可以修改成果任务状态", "error");
       return;
     }
     if (!ensureExpectedChain()) return;
     try {
       const tx = await contract.setAssignmentActive(assignment.id, !assignment.active);
       await tx.wait();
-      notify(assignment.active ? "作业已关闭" : "作业已重新开放", "success");
+      notify(assignment.active ? "成果任务已关闭" : "成果任务已重新开放", "success");
       onRefresh();
     } catch (toggleError) {
       notify(toggleError?.shortMessage || "操作失败", "error");
@@ -297,7 +297,7 @@ export default function Assignments({
 
   async function handleSyncRoster() {
     if (!wallet || roster.length === 0) {
-      notify("当前没有可同步的学生名单", "error");
+      notify("当前没有可同步的研究者名单", "error");
       return;
     }
 
@@ -305,13 +305,13 @@ export default function Assignments({
     if (result.failed > 0) {
       notify(`后端同步完成 ${result.saved}/${roster.length}，失败 ${result.failed} 条`, "error");
     } else {
-      notify(`已同步 ${result.saved} 条学生资料到后端`, "success");
+      notify(`已同步 ${result.saved} 条研究者资料到后端`, "success");
     }
   }
 
   async function loadBackendRoster() {
     if (!wallet) {
-      notify("请先连接教师钱包", "error");
+      notify("请先连接项目负责人钱包", "error");
       return;
     }
 
@@ -320,7 +320,7 @@ export default function Assignments({
       const data = await fetchStudents(wallet);
       const items = Array.isArray(data?.items) ? data.items : [];
       applyBackendStudents(items);
-      notify(`已从后端加载 ${items.length} 条学生资料`, "success");
+      notify(`已从后端加载 ${items.length} 条研究者资料`, "success");
     } catch (loadError) {
       notify(loadError?.message || "从后端加载名单失败", "error");
     } finally {
@@ -385,7 +385,7 @@ export default function Assignments({
       return;
     }
     if (!roles.teacher) {
-      notify("只有教师可以补充作业信息", "error");
+      notify("只有项目负责人可以补充成果任务信息", "error");
       return;
     }
 
@@ -415,10 +415,10 @@ export default function Assignments({
         });
       } else {
         setMetaForm({ description: "", metadataUri: "", courseId: "" });
-        setMetaError("后端尚未索引该作业。请确认后端已启动，并等待索引器同步后再试。");
+        setMetaError("后端尚未索引该成果任务。请确认后端已启动，并等待索引器同步后再试。");
       }
     } catch (loadError) {
-      setMetaError(loadError?.message || "读取作业补充信息失败");
+      setMetaError(loadError?.message || "读取成果任务补充信息失败");
       setMetaLocal(null);
     } finally {
       setMetaLoading(false);
@@ -440,10 +440,10 @@ export default function Assignments({
         current.map((item) => (item.id === updated.id ? updated : item))
       );
       setMetaLocal(updated);
-      notify("作业补充信息已保存", "success");
+      notify("成果任务补充信息已保存", "success");
       setMetaOpen(false);
     } catch (saveError) {
-      notify(saveError?.message || "保存作业补充信息失败", "error");
+      notify(saveError?.message || "保存成果任务补充信息失败", "error");
     } finally {
       setMetaSaving(false);
     }
@@ -451,12 +451,12 @@ export default function Assignments({
 
   async function handleBatchGrant(revoke = false) {
     if (!contract || !roles.teacher) {
-      notify("只有教师可以管理学生权限", "error");
+      notify("只有项目负责人可以管理研究者权限", "error");
       return;
     }
     if (!ensureExpectedChain()) return;
     if (validEntries.length === 0) {
-      notify("请至少输入一个有效的学生地址", "error");
+      notify("请至少输入一个有效的研究者地址", "error");
       return;
     }
 
@@ -548,11 +548,11 @@ export default function Assignments({
       notify(`批量${revoke ? "撤销" : "授权"}部分失败`, "error");
     } else if (profileSync && profileSync.failed > 0) {
       notify(
-        `链上授权完成 ${success}/${validEntries.length}，但 ${profileSync.failed} 条学生资料未能同步到后端`,
+        `链上授权完成 ${success}/${validEntries.length}，但 ${profileSync.failed} 条研究者资料未能同步到后端`,
         "error"
       );
     } else if (!rosterSaved) {
-      notify("链上操作已完成，但学生名单未能写入浏览器本地存储（可能空间不足）", "error");
+      notify("链上操作已完成，但研究者名单未能写入浏览器本地存储（可能空间不足）", "error");
     } else {
       notify(
         `批量${revoke ? "撤销" : "授权"}完成：${success}/${validEntries.length}${
@@ -567,7 +567,7 @@ export default function Assignments({
 
   async function handleToggleOne(item, revoke) {
     if (!contract || !roles.teacher) {
-      notify("只有教师可以管理学生权限", "error");
+      notify("只有项目负责人可以管理研究者权限", "error");
       return;
     }
     if (!ensureExpectedChain()) return;
@@ -599,10 +599,10 @@ export default function Assignments({
 
       notify(
         revoke
-          ? "已撤销学生角色"
+          ? "已撤销研究者角色"
           : profileSyncFailed
-            ? "链上已授权，但学生资料未同步到后端"
-            : "已授权学生角色并同步资料",
+            ? "链上已授权，但研究者资料未同步到后端"
+            : "已授权研究者角色并同步资料",
         profileSyncFailed ? "error" : "success"
       );
       onRefresh();
@@ -618,12 +618,12 @@ export default function Assignments({
       {!roles.teacher ? (
         <div className="alert alert-info">
           <div>
-            <strong>{wallet ? "当前账户是学生视图" : "钱包未连接"}</strong>
+            <strong>{wallet ? "当前账户是研究者视图" : "钱包未连接"}</strong>
             <p>
-              学生可以查看作业并提交存证；创建作业、授权学生和关闭作业需要教师账户。
+              研究者可以查看成果任务并提交留证；创建成果任务、授权研究者和关闭成果任务需要项目负责人账户。
             </p>
           </div>
-          {wallet ? <Badge tone={roles.student ? "success" : "warning"}>{roles.student ? "学生" : "未授权"}</Badge> : null}
+          {wallet ? <Badge tone={roles.student ? "success" : "warning"}>{roles.student ? "研究者" : "未授权"}</Badge> : null}
         </div>
       ) : null}
 
@@ -631,25 +631,25 @@ export default function Assignments({
         <div className="card">
           <div className="card-head">
             <div>
-              <h2>创建作业</h2>
-              <p>设置课程、截止时间，学生提交时自动判定逾期</p>
+              <h2>创建成果任务</h2>
+              <p>设置研究项目、截止时间，研究者提交时自动判定逾期</p>
             </div>
             <Badge tone={roles.teacher ? "success" : "neutral"}>
-              {roles.teacher ? "教师权限" : "只读"}
+              {roles.teacher ? "项目负责人权限" : "只读"}
             </Badge>
           </div>
 
           <form onSubmit={handleCreate} className="form-stack">
-            <Field label="作业名称">
+            <Field label="成果任务名称">
               <input
                 className="input"
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
-                placeholder="例如：区块链技术与应用 · 期末大作业"
+                placeholder="例如：区块链技术与应用 · 期末大成果任务"
                 disabled={!roles.teacher}
               />
             </Field>
-            <Field label="课程名称">
+            <Field label="项目名称">
               <input
                 className="input"
                 value={course}
@@ -682,7 +682,7 @@ export default function Assignments({
               ) : (
                 <>
                   <Icon name="plus" size={16} />
-                  创建作业
+                  创建成果任务
                 </>
               )}
             </button>
@@ -692,14 +692,14 @@ export default function Assignments({
         <div className="card">
           <div className="card-head">
             <div>
-              <h2>学生权限</h2>
-              <p>只有被授权的地址可以提交存证</p>
+              <h2>研究者权限</h2>
+              <p>只有被授权的地址可以提交留证</p>
             </div>
             <Icon name="users" size={20} />
           </div>
 
           <Field
-            label="批量学生名单"
+            label="批量研究者名单"
             hint="每行一个：钱包地址,姓名,备注；姓名和备注可省略"
           >
             <textarea
@@ -780,7 +780,7 @@ export default function Assignments({
 
           <div className="roster-list">
             <div className="roster-list-head">
-              <strong>已登记学生</strong>
+              <strong>已登记研究者</strong>
               <span className="muted small">{roster.length} 人</span>
             </div>
             {roster.length === 0 ? (
@@ -792,7 +792,7 @@ export default function Assignments({
                   <div className="roster-row" key={item.address}>
                     <div className="roster-person">
                       <div>
-                        <strong>{item.name || "未命名学生"}</strong>
+                        <strong>{item.name || "未命名研究者"}</strong>
                         <span className="mono muted small">{shortAddress(item.address)}</span>
                       </div>
                       {item.note ? <span className="roster-note">{item.note}</span> : null}
@@ -835,8 +835,8 @@ export default function Assignments({
 
       <div className="section-head">
         <div>
-          <h2>作业列表</h2>
-          <p>共 {assignments.length} 个作业</p>
+          <h2>成果任务列表</h2>
+          <p>共 {assignments.length} 个成果任务</p>
         </div>
       </div>
 
@@ -844,8 +844,8 @@ export default function Assignments({
         <div className="card">
           <EmptyState
             icon="book"
-            title="还没有作业"
-            description="教师账户在上方创建第一个作业后，学生就可以提交存证。"
+            title="还没有成果任务"
+            description="项目负责人账户在上方创建第一个成果任务后，研究者就可以提交留证。"
           />
         </div>
       ) : (
@@ -898,7 +898,7 @@ export default function Assignments({
                     </span>
                     <span>
                       <Icon name="file" size={14} />
-                      {count} 条存证
+                      {count} 条留证
                     </span>
                     <span>
                       <Icon name="users" size={14} />
@@ -921,7 +921,7 @@ export default function Assignments({
                         className="btn btn-ghost sm"
                         onClick={() => toggleActive(assignment)}
                       >
-                        {assignment.active ? "关闭作业" : "重新开放"}
+                        {assignment.active ? "关闭成果任务" : "重新开放"}
                       </button>
                     ) : null}
                     {roles.teacher ? (
@@ -942,14 +942,14 @@ export default function Assignments({
 
       <Modal
         open={metaOpen}
-        title={`补充作业信息${metaTarget ? ` #${metaTarget.id}` : ""}`}
+        title={`补充成果任务信息${metaTarget ? ` #${metaTarget.id}` : ""}`}
         onClose={() => {
           if (!metaSaving) setMetaOpen(false);
         }}
       >
         {metaLoading ? (
           <div className="inline-loading">
-            <Spinner /> 正在读取后端作业信息…
+            <Spinner /> 正在读取后端成果任务信息…
           </div>
         ) : (
           <form className="form-stack" onSubmit={handleSaveMeta}>
@@ -962,7 +962,7 @@ export default function Assignments({
               </div>
             ) : null}
 
-            <Field label="关联课程" hint="课程来自“课程管理”；仅链下关联，不改变链上作业字段">
+            <Field label="所属项目" hint="研究项目来自“研究项目”；仅链下关联，不改变链上成果任务字段">
               <select
                 className="input select"
                 value={metaForm.courseId}
@@ -971,7 +971,7 @@ export default function Assignments({
                 }
                 disabled={!metaLocal || metaSaving}
               >
-                <option value="">不关联课程</option>
+                <option value="">不所属项目</option>
                 {courses.map((course) => (
                   <option key={course.id} value={course.id}>
                     {course.code} · {course.name}
@@ -981,7 +981,7 @@ export default function Assignments({
               </select>
             </Field>
 
-            <Field label="作业描述">
+            <Field label="成果任务描述">
               <textarea
                 className="input textarea"
                 rows={4}
@@ -989,7 +989,7 @@ export default function Assignments({
                 onChange={(event) =>
                   setMetaForm((current) => ({ ...current, description: event.target.value }))
                 }
-                placeholder="例如：实现一个包含哈希存证与 Merkle 批次的 DApp"
+                placeholder="例如：实现一个包含哈希留证与 Merkle 批次的 DApp"
                 disabled={!metaLocal || metaSaving}
               />
             </Field>

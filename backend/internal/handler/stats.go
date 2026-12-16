@@ -44,13 +44,13 @@ func (s *Server) statsOverview(c *gin.Context) {
 func (s *Server) assignmentStats(c *gin.Context) {
 	id, ok := parseID(c.Param("id"))
 	if !ok {
-		fail(c, http.StatusBadRequest, 40001, "作业 ID 不正确")
+		fail(c, http.StatusBadRequest, 40001, "成果任务 ID 不正确")
 		return
 	}
 
 	var assignment model.Assignment
 	if err := s.db.First(&assignment, id).Error; err != nil {
-		fail(c, http.StatusNotFound, 40401, "作业不存在")
+		fail(c, http.StatusNotFound, 40401, "成果任务不存在")
 		return
 	}
 

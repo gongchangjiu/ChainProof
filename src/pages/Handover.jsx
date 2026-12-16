@@ -66,10 +66,10 @@ function VersionUpload({ version, parent, draft, disabled, onUpload }) {
       <div className="card-head">
         <div>
           <h2>{draft ? `替换 v${version} 草稿` : `上传 v${version} PDF`}</h2>
-          <p>{draft ? "重新选择 PDF，并更新标题和版本说明。签署交付后版本冻结。" : parent ? "新版本将引用 v1 的交付承诺。" : "上传后生成待签名的交付记录。"}</p>
+          <p>{draft ? "重新选择 PDF，并更新标题和版本说明。签署交付后版本冻结。" : parent ? "新版本将引用 v1 的交付承诺。" : "上传后生成待签名的交接记录。"}</p>
         </div>
       </div>
-      <Field label="作品标题">
+      <Field label="成果标题">
         <input name="title" className="input" defaultValue={draft?.title || parent?.title || ""} required disabled={disabled} />
       </Field>
       <Field label="版本说明">
@@ -122,7 +122,7 @@ function VersionCard({ version, canDeliver, canReceive, canDownload, busy, netwo
         </div>
       </div>
       <div className="detail-grid" style={{ overflowWrap: "anywhere" }}>
-        <div><span>作品编号</span><strong className="mono">{workId}</strong></div>
+        <div><span>成果编号</span><strong className="mono">{workId}</strong></div>
         <div><span>PDF SHA-256</span><strong className="mono">{pdfSha256}</strong></div>
         {String(versionNo) === "2" ? (
           <div><span>v1 父承诺</span><strong className="mono">{parentCommitment}</strong></div>
@@ -227,7 +227,7 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
         setData(null);
         setLoadError(loadFailure.status === 403
           ? "此钱包未配置为交付方、接收方或锚定员。"
-          : errorMessage(loadFailure, "无法读取交付记录"));
+          : errorMessage(loadFailure, "无法读取交接记录"));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -288,7 +288,7 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
   async function requireNetwork(provider = signer.provider) {
     const [current, genesis] = await Promise.all([provider.getNetwork(), provider.getBlock(0)]);
     if (current.chainId !== BigInt(domain.chainId) || !sameHex(genesis?.hash, genesisHash)) {
-      throw new Error(`请在钱包中选择配置的交付链 RPC（链 ID ${domain.chainId}）。`);
+      throw new Error(`请在钱包中选择配置的版本登记网络 RPC（链 ID ${domain.chainId}）。`);
     }
   }
 
@@ -300,7 +300,7 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
           params: [{ chainId: toQuantity(chainId) }]
         });
       } catch (failure) {
-        if (failure?.code === 4902) throw new Error(`请先在钱包中添加交付链 #${chainId}。`);
+        if (failure?.code === 4902) throw new Error(`请先在钱包中添加版本登记网络 #${chainId}。`);
         throw failure;
       }
       await onWalletRefresh(false);
@@ -451,7 +451,7 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
   if (!wallet) {
     return (
       <div className="card">
-        <EmptyState icon="wallet" title="连接钱包后开始交付签收" description="请使用配置为交付方、接收方或锚定员的钱包。"
+        <EmptyState icon="wallet" title="连接钱包后开始版本交接" description="请使用配置为交付方、接收方或锚定员的钱包。"
           action={<button type="button" className="btn btn-primary" onClick={onConnect}>连接钱包</button>}
         />
       </div>
@@ -460,10 +460,10 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
 
   if (!data) {
     return loading ? (
-      <div className="inline-loading" role="status"><Spinner /> 正在验证钱包身份并读取交付记录…</div>
+      <div className="inline-loading" role="status"><Spinner /> 正在核验钱包身份并读取交接记录…</div>
     ) : (
       <div className="alert alert-error" role="alert">
-        <div><strong>无法打开交付签收</strong><p>{loadError}</p></div>
+        <div><strong>无法打开版本交接</strong><p>{loadError}</p></div>
         <button type="button" className="btn btn-ghost" onClick={reload}>重试</button>
       </div>
     );
@@ -471,11 +471,11 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
 
   return (
     <div className="page-stack">
-      <section className="card" aria-label="交付配置">
+      <section className="card" aria-label="版本交接配置">
         <div className="card-head">
           <div>
-            <h2>交付工作区</h2>
-            <p>交付链 #{chainId} · 登记合约 <code title={domain.verifyingContract}>{shortAddress(domain.verifyingContract)}</code></p>
+            <h2>版本交接工作区</h2>
+            <p>版本登记网络 #{chainId} · 登记合约 <code title={domain.verifyingContract}>{shortAddress(domain.verifyingContract)}</code></p>
           </div>
           <button type="button" className="btn btn-ghost" disabled={disabled} onClick={reload}>
             <Icon name="refresh" size={16} /> 刷新
@@ -491,15 +491,15 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
       {!networkReady ? (
         <div className="alert alert-warning" role="status">
           <div>
-            <strong>签名与锚定需要连接交付链 #{chainId}</strong>
+            <strong>签名与锚定需要连接版本登记网络 #{chainId}</strong>
             <p>{walletChain ? `钱包当前位于链 #${walletChain}。` : "正在核对钱包网络，或钱包网络暂不可用。"}</p>
           </div>
-          <button type="button" className="btn btn-warn" onClick={switchNetwork} disabled={disabled}>切换到交付链</button>
+          <button type="button" className="btn btn-warn" onClick={switchNetwork} disabled={disabled}>切换到版本登记网络</button>
         </div>
       ) : null}
 
       {error ? <div className="alert alert-error" role="alert">{error}</div> : null}
-      {busy || loading ? <div className="inline-loading" role="status"><Spinner /> {busy || "刷新交付记录"}…</div> : null}
+      {busy || loading ? <div className="inline-loading" role="status"><Spinner /> {busy || "刷新交接记录"}…</div> : null}
 
       {versions.length ? (
         [v1, v2].filter(Boolean).map((version) => (

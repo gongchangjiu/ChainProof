@@ -44,7 +44,7 @@ export default function Courses({ wallet, roles, notify }) {
         const data = await fetchCourses(wallet);
         if (!cancelled) setCourses(Array.isArray(data) ? data : []);
       } catch (loadError) {
-        if (!cancelled) setError(loadError?.message || "读取课程失败");
+        if (!cancelled) setError(loadError?.message || "读取研究项目失败");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -66,11 +66,11 @@ export default function Courses({ wallet, roles, notify }) {
   async function handleSubmit(event) {
     event.preventDefault();
     if (!roles?.teacher) {
-      notify("只有教师可以维护课程", "error");
+      notify("只有项目负责人可以维护研究项目", "error");
       return;
     }
     if (!code.trim() || !name.trim()) {
-      notify("课程代码和名称不能为空", "error");
+      notify("项目编号和名称不能为空", "error");
       return;
     }
 
@@ -82,19 +82,19 @@ export default function Courses({ wallet, roles, notify }) {
           name: name.trim(),
           term: term.trim()
         });
-        notify("课程已更新", "success");
+        notify("研究项目已更新", "success");
       } else {
         await createCourseOnServer(wallet, {
           code: code.trim(),
           name: name.trim(),
           term: term.trim()
         });
-        notify("课程已创建", "success");
+        notify("研究项目已创建", "success");
       }
       resetForm();
       setRefreshTick((tick) => tick + 1);
     } catch (saveError) {
-      notify(saveError?.message || "保存课程失败", "error");
+      notify(saveError?.message || "保存研究项目失败", "error");
     } finally {
       setSaving(false);
     }
@@ -109,18 +109,18 @@ export default function Courses({ wallet, roles, notify }) {
   }
 
   async function handleDelete(course) {
-    if (!window.confirm(`确定删除课程“${course.name}”吗？课程下还有作业时会被拒绝。`)) {
+    if (!window.confirm(`确定删除研究项目“${course.name}”吗？研究项目下还有成果任务时会被拒绝。`)) {
       return;
     }
 
     setDeletingId(course.id);
     try {
       await deleteCourseOnServer(wallet, course.id);
-      notify("课程已删除", "success");
+      notify("研究项目已删除", "success");
       if (editingId === course.id) resetForm();
       setRefreshTick((tick) => tick + 1);
     } catch (deleteError) {
-      notify(deleteError?.message || "删除课程失败", "error");
+      notify(deleteError?.message || "删除研究项目失败", "error");
     } finally {
       setDeletingId(null);
     }
@@ -131,8 +131,8 @@ export default function Courses({ wallet, roles, notify }) {
       <div className="card">
         <EmptyState
           icon="book"
-          title="连接钱包后查看课程"
-          description="课程列表需要后端登录。教师可以创建、编辑和删除课程，学生只能查看。"
+          title="连接钱包后查看研究项目"
+          description="研究项目列表需要后端登录。项目负责人可以创建、编辑和删除研究项目，研究者只能查看。"
         />
       </div>
     );
@@ -144,14 +144,14 @@ export default function Courses({ wallet, roles, notify }) {
         <div className="card">
           <div className="card-head">
             <div>
-              <h2>{editingId ? "编辑课程" : "创建课程"}</h2>
-              <p>课程代码唯一；已被作业引用的课程不能删除</p>
+              <h2>{editingId ? "编辑研究项目" : "创建研究项目"}</h2>
+              <p>项目编号唯一；已被成果任务引用的研究项目不能删除</p>
             </div>
-            <Badge tone="success">教师权限</Badge>
+            <Badge tone="success">项目负责人权限</Badge>
           </div>
 
           <form className="form-stack" onSubmit={handleSubmit}>
-            <Field label="课程代码">
+            <Field label="项目编号">
               <input
                 className="input"
                 value={code}
@@ -160,7 +160,7 @@ export default function Courses({ wallet, roles, notify }) {
                 disabled={saving}
               />
             </Field>
-            <Field label="课程名称">
+            <Field label="项目名称">
               <input
                 className="input"
                 value={name}
@@ -169,7 +169,7 @@ export default function Courses({ wallet, roles, notify }) {
                 disabled={saving}
               />
             </Field>
-            <Field label="学期（可选）">
+            <Field label="研究周期（可选）">
               <input
                 className="input"
                 value={term}
@@ -188,7 +188,7 @@ export default function Courses({ wallet, roles, notify }) {
                 ) : (
                   <>
                     <Icon name={editingId ? "check" : "plus"} size={16} />
-                    {editingId ? "保存修改" : "创建课程"}
+                    {editingId ? "保存修改" : "创建研究项目"}
                   </>
                 )}
               </button>
@@ -203,8 +203,8 @@ export default function Courses({ wallet, roles, notify }) {
       ) : (
         <div className="alert alert-info">
           <div>
-            <strong>学生只读视图</strong>
-            <p>课程由教师创建和维护；学生可以在作业中选择对应课程。</p>
+            <strong>研究者只读视图</strong>
+            <p>研究项目由项目负责人创建和维护；研究者可以在成果任务中选择对应研究项目。</p>
           </div>
         </div>
       )}
@@ -212,14 +212,14 @@ export default function Courses({ wallet, roles, notify }) {
       <div className="card">
         <div className="records-summary">
           <span>
-            共 <strong>{courses.length}</strong> 门课程
+            共 <strong>{courses.length}</strong> 门研究项目
           </span>
           <span className="mono muted">后端 courses</span>
         </div>
 
         {loading ? (
           <div className="inline-loading">
-            <Spinner /> 正在读取课程…
+            <Spinner /> 正在读取研究项目…
           </div>
         ) : error ? (
           <div className="alert alert-error">
@@ -231,11 +231,11 @@ export default function Courses({ wallet, roles, notify }) {
         ) : courses.length === 0 ? (
           <EmptyState
             icon="book"
-            title="还没有课程"
+            title="还没有研究项目"
             description={
               roles?.teacher
-                ? "在上方表单创建第一门课程。"
-                : "教师创建课程后会显示在这里。"
+                ? "在上方表单创建第一门研究项目。"
+                : "项目负责人创建研究项目后会显示在这里。"
             }
           />
         ) : (
@@ -244,8 +244,8 @@ export default function Courses({ wallet, roles, notify }) {
               <thead>
                 <tr>
                   <th>代码</th>
-                  <th>课程名称</th>
-                  <th>学期</th>
+                  <th>项目名称</th>
+                  <th>研究周期</th>
                   <th>创建者</th>
                   <th>创建时间</th>
                   {roles?.teacher ? <th /> : null}

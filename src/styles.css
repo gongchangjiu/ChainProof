@@ -3066,3 +3066,127 @@ pre {
   line-height: 1.6;
   text-align: center;
 }
+
+/* =========================================================
+   统一工作台：分组导航与双路径引导
+   ========================================================= */
+
+.nav {
+  gap: 14px;
+}
+
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nav-group .nav-label {
+  margin-bottom: 1px;
+}
+
+.nav-group .nav-item {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.evidence-paths {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.evidence-path {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 220px;
+  overflow: hidden;
+}
+
+.evidence-path::after {
+  content: "";
+  position: absolute;
+  right: -46px;
+  top: -52px;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.12), transparent 68%);
+  pointer-events: none;
+}
+
+.evidence-path-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.evidence-path-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  flex-shrink: 0;
+}
+
+.evidence-path h2 {
+  margin-bottom: 7px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink, #172033);
+}
+
+.evidence-path p {
+  flex: 1;
+  margin: 0 0 18px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--muted);
+}
+
+.evidence-path-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.evidence-path-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.evidence-stats {
+  margin-top: -2px;
+}
+
+@media (max-width: 1180px) {
+  .evidence-paths {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .evidence-path {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 980px) {
+  .nav {
+    gap: 6px;
+  }
+
+  .nav-group {
+    display: contents;
+  }
+}
+
+@media (max-width: 720px) {
+  .evidence-path-top .badge {
+    white-space: normal;
+  }
+}

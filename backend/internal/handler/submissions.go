@@ -69,7 +69,7 @@ func (s *Server) confirmSubmission(c *gin.Context) {
 	if assignmentErr == nil {
 		assignmentID = assignment.ID
 	} else if !errors.Is(assignmentErr, gorm.ErrRecordNotFound) {
-		fail(c, http.StatusInternalServerError, 50001, "查询作业失败")
+		fail(c, http.StatusInternalServerError, 50001, "查询成果任务失败")
 		return
 	}
 
@@ -81,13 +81,13 @@ func (s *Server) confirmSubmission(c *gin.Context) {
 	var submission model.Submission
 	err = s.db.Where("chain_submission_id = ?", chainSubmission.ID).First(&submission).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		fail(c, http.StatusInternalServerError, 50001, "查询提交记录失败")
+		fail(c, http.StatusInternalServerError, 50001, "查询留证记录失败")
 		return
 	}
 
 	submission.ChainSubmissionID = chainSubmission.ID
 	submission.ChainAssignmentID = chainSubmission.AssignmentID
-	// 索引器可能已回填本地作业映射；确认接口查不到时不要把它覆盖成 0。
+	// 索引器可能已回填本地成果任务映射；确认接口查不到时不要把它覆盖成 0。
 	if assignmentID != 0 {
 		submission.AssignmentID = assignmentID
 	}
@@ -105,12 +105,12 @@ func (s *Server) confirmSubmission(c *gin.Context) {
 
 	if submission.ID == 0 {
 		if err := s.db.Create(&submission).Error; err != nil {
-			fail(c, http.StatusInternalServerError, 50001, "保存提交记录失败")
+			fail(c, http.StatusInternalServerError, 50001, "保存留证记录失败")
 			return
 		}
 	} else {
 		if err := s.db.Save(&submission).Error; err != nil {
-			fail(c, http.StatusInternalServerError, 50001, "更新提交记录失败")
+			fail(c, http.StatusInternalServerError, 50001, "更新留证记录失败")
 			return
 		}
 	}
@@ -151,7 +151,7 @@ func (s *Server) listSubmissions(c *gin.Context) {
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
-		fail(c, http.StatusInternalServerError, 50001, "查询提交失败")
+		fail(c, http.StatusInternalServerError, 50001, "查询留证记录失败")
 		return
 	}
 
@@ -161,7 +161,7 @@ func (s *Server) listSubmissions(c *gin.Context) {
 		Offset((page - 1) * pageSize).
 		Limit(pageSize).
 		Find(&submissions).Error; err != nil {
-		fail(c, http.StatusInternalServerError, 50001, "查询提交失败")
+		fail(c, http.StatusInternalServerError, 50001, "查询留证记录失败")
 		return
 	}
 
@@ -176,13 +176,13 @@ func (s *Server) listSubmissions(c *gin.Context) {
 func (s *Server) getSubmission(c *gin.Context) {
 	id, ok := parseID(c.Param("id"))
 	if !ok {
-		fail(c, http.StatusBadRequest, 40001, "提交 ID 不正确")
+		fail(c, http.StatusBadRequest, 40001, "留证记录 ID 不正确")
 		return
 	}
 
 	var submission model.Submission
 	if err := s.db.First(&submission, id).Error; err != nil {
-		fail(c, http.StatusNotFound, 40401, "提交记录不存在")
+		fail(c, http.StatusNotFound, 40401, "留证记录不存在")
 		return
 	}
 
@@ -217,11 +217,11 @@ func (s *Server) submissionReceipt(c *gin.Context) {
 	s.respondSubmissionReceipt(c, submission)
 }
 
-// submissionReceiptByChainID 按链上提交编号返回收据，便于前端用链上记录直接导出 JSON 证据包。
+// submissionReceiptByChainID 按链上留证编号返回收据，便于前端用链上记录直接导出 JSON 证据包。
 func (s *Server) submissionReceiptByChainID(c *gin.Context) {
 	chainID, err := strconv.ParseUint(strings.TrimSpace(c.Param("chainId")), 10, 64)
 	if err != nil || chainID == 0 {
-		fail(c, http.StatusBadRequest, 40001, "链上提交编号不正确")
+		fail(c, http.StatusBadRequest, 40001, "链上留证记录编号不正确")
 		return
 	}
 
@@ -229,14 +229,14 @@ func (s *Server) submissionReceiptByChainID(c *gin.Context) {
 	var submission model.Submission
 	err = s.db.Where("chain_submission_id = ?", chainID).First(&submission).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		// 索引器每 3 秒轮询一次；刚提交的记录可能还没有本地索引，回读链上再返回收据。
+		// 索引器每 3 秒轮询一次；刚留证的记录可能还没有本地索引，回读链上再返回收据。
 		pending, ok := s.lookupChainSubmission(c, chainID, user)
 		if !ok {
 			return
 		}
 		submission = pending
 	} else if err != nil {
-		fail(c, http.StatusInternalServerError, 50001, "查询提交记录失败")
+		fail(c, http.StatusInternalServerError, 50001, "查询留证记录失败")
 		return
 	} else if submission.UserID != user.ID && user.Role != "teacher" && user.Role != "admin" {
 		fail(c, http.StatusForbidden, 40301, "无权查看该记录")
@@ -245,10 +245,10 @@ func (s *Server) submissionReceiptByChainID(c *gin.Context) {
 	s.respondSubmissionReceipt(c, submission)
 }
 
-// lookupChainSubmission 在本地索引缺失时回读链上提交；先校验归属，避免兜底吞掉 403。
+// lookupChainSubmission 在本地索引缺失时回读链上留证记录；先校验归属，避免兜底吞掉 403。
 func (s *Server) lookupChainSubmission(c *gin.Context, chainID uint64, viewer model.User) (model.Submission, bool) {
 	if s.chain == nil {
-		fail(c, http.StatusNotFound, 40401, "提交记录不存在")
+		fail(c, http.StatusNotFound, 40401, "留证记录不存在")
 		return model.Submission{}, false
 	}
 
@@ -256,11 +256,11 @@ func (s *Server) lookupChainSubmission(c *gin.Context, chainID uint64, viewer mo
 	defer cancel()
 	onChain, err := s.chain.SubmissionByID(ctx, chainID)
 	if err != nil {
-		fail(c, http.StatusBadGateway, 50201, "读取链上提交失败: "+err.Error())
+		fail(c, http.StatusBadGateway, 50201, "读取链上留证记录失败: "+err.Error())
 		return model.Submission{}, false
 	}
 	if onChain == nil {
-		fail(c, http.StatusNotFound, 40401, "链上不存在该提交")
+		fail(c, http.StatusNotFound, 40401, "链上不存在该留证记录")
 		return model.Submission{}, false
 	}
 	if !strings.EqualFold(onChain.Submitter, viewer.WalletAddress) &&
@@ -318,13 +318,13 @@ func (s *Server) respondSubmissionReceipt(c *gin.Context, submission model.Submi
 func (s *Server) loadPermittedSubmission(c *gin.Context) (model.Submission, bool) {
 	id, ok := parseID(c.Param("id"))
 	if !ok {
-		fail(c, http.StatusBadRequest, 40001, "提交 ID 不正确")
+		fail(c, http.StatusBadRequest, 40001, "留证记录 ID 不正确")
 		return model.Submission{}, false
 	}
 
 	var submission model.Submission
 	if err := s.db.First(&submission, id).Error; err != nil {
-		fail(c, http.StatusNotFound, 40401, "提交记录不存在")
+		fail(c, http.StatusNotFound, 40401, "留证记录不存在")
 		return model.Submission{}, false
 	}
 

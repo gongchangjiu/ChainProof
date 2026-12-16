@@ -3,7 +3,7 @@ import { AbiCoder, concat, keccak256 } from "ethers";
 const coder = AbiCoder.defaultAbiCoder();
 
 /**
- * 叶子节点 = keccak256(keccak256(abi.encode(记录ID, 作业ID, 文件哈希, 提交者, 时间戳)))
+ * 叶子节点 = keccak256(keccak256(abi.encode(记录ID, 任务 ID, 文件哈希, 提交者, 时间戳)))
  * 双重哈希可以降低叶子节点被伪造为中间节点的风险。
  */
 export function submissionLeaf(submission) {

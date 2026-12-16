@@ -17,6 +17,7 @@
     "test": "hardhat test",
     "deploy:local": "hardhat run scripts/deploy.js --network localhost",
     "deploy:handover": "hardhat run scripts/deploy-handover.js --network handoverLocal",
+    "deploy:legacy:handover": "hardhat run scripts/deploy.js --network handoverLocal",
     "deploy:handover:besu": "hardhat run scripts/deploy-handover.js --network handoverBesu",
     "test:handover:besu": "node scripts/test-handover-besu.mjs",
     "seed:local": "hardhat run scripts/seed.js --network localhost"

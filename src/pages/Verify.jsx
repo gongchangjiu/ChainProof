@@ -7,7 +7,7 @@ import { sha256File } from "../lib/hash";
 
 function assignmentTitle(assignments, id) {
   const found = assignments.find((item) => item.id === Number(id));
-  return found ? found.title : `作业 #${id}`;
+  return found ? found.title : `成果任务 #${id}`;
 }
 
 export default function Verify({ readContract, assignments, submissions, notify }) {
@@ -156,7 +156,7 @@ export default function Verify({ readContract, assignments, submissions, notify 
           <div className="card-head">
             <div>
               <h2>直接输入哈希</h2>
-              <p>适合核对别人提供的存证哈希</p>
+              <p>适合核对别人提供的留证哈希</p>
             </div>
           </div>
 
@@ -207,7 +207,7 @@ export default function Verify({ readContract, assignments, submissions, notify 
                   链上记录存在
                 </span>
                 <h2>
-                  {source === "file" ? "验证通过，内容与存证哈希一致" : "链上存在该哈希的记录"}
+                  {source === "file" ? "验证通过，内容与留证哈希一致" : "链上存在该哈希的记录"}
                 </h2>
                 <p>
                   {source === "file"
@@ -225,7 +225,7 @@ export default function Verify({ readContract, assignments, submissions, notify 
                 <strong>#{firstRecord.id}</strong>
               </div>
               <div>
-                <span>所属作业</span>
+                <span>所属成果任务</span>
                 <strong>{assignmentTitle(assignments, firstRecord.assignmentId)}</strong>
               </div>
               <div>
@@ -317,7 +317,7 @@ export default function Verify({ readContract, assignments, submissions, notify 
           <EmptyState
             icon="search"
             title="链上没有找到这个哈希"
-            description={`哈希 ${shortHash(hashInput, 14, 10)} 尚未被提交，或文件内容与存证时不完全一致（任何细微修改都会改变哈希）。`}
+            description={`哈希 ${shortHash(hashInput, 14, 10)} 尚未被提交，或文件内容与留证时不完全一致（任何细微修改都会改变哈希）。`}
           />
         </div>
       ) : null}
@@ -327,7 +327,7 @@ export default function Verify({ readContract, assignments, submissions, notify 
           <EmptyState
             icon="shield"
             title="等待验证"
-            description="上传原文件或粘贴哈希，系统会查询首次存证记录并展示区块时间。"
+            description="上传原文件或粘贴哈希，系统会查询首次留证记录并展示区块时间。"
           />
         </div>
       ) : null}
