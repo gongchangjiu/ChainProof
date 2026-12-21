@@ -50,7 +50,7 @@ func Load() Config {
 
 	cfg := Config{
 		Env:                     env("APP_ENV", "dev"),
-		HTTPPort:                env("HTTP_PORT", "8080"),
+		HTTPPort:                env("HTTP_PORT", "18080"),
 		DatabaseDSN:             resolvePath(baseDir, env("DATABASE_URL", "./data/chainproof.db")),
 		ChainRPCURL:             env("CHAIN_RPC_URL", "http://127.0.0.1:8545"),
 		ChainID:                 envInt64("CHAIN_ID", 31337),

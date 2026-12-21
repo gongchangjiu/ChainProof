@@ -4,8 +4,14 @@ const { readFileSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
-const rpcUrl = 'http://127.0.0.1:18545';
-const manifest = path.join(root, 'handover-deployments', 'handoverLocal.json');
+const rpcUrl = (process.env.HANDOVER_RPC_URL || 'http://127.0.0.1:18545').replace(/\/+$/, '');
+const manifest = process.env.HANDOVER_DEPLOYMENT_FILE
+  ? path.resolve(root, process.env.HANDOVER_DEPLOYMENT_FILE)
+  : path.join(root, 'handover-deployments', 'handoverLocal.json');
+const httpPort = process.env.HANDOVER_DEMO_HTTP_PORT || '18080';
+const deploymentSetting = process.env.HANDOVER_DEPLOYMENT_FILE
+  ? manifest
+  : '../handover-deployments/handoverLocal.json';
 const sender = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
 const receiver = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
 
@@ -73,16 +79,19 @@ function mergeEnv(existing, settings) {
   return lines.join('\n') + '\n';
 }
 
-function demoEnvSettings(existing) {
+function demoEnvSettings(existing, overrides = {}) {
+  const configuredRpc = overrides.rpcUrl || rpcUrl;
+  const configuredHttpPort = overrides.httpPort || httpPort;
+  const configuredDeployment = overrides.deploymentFile || deploymentSetting;
   return [
-    'HTTP_PORT=8080',
+    `HTTP_PORT=${configuredHttpPort}`,
     `DATABASE_URL=${envValue(existing, 'DATABASE_URL') || './data/chainproof-handover-demo.db'}`,
     `JWT_SECRET=${envValue(existing, 'JWT_SECRET') || randomBytes(32).toString('hex')}`,
-    'HANDOVER_DEPLOYMENT_FILE=../handover-deployments/handoverLocal.json',
-    `HANDOVER_RPC_URL=${rpcUrl}`,
+    `HANDOVER_DEPLOYMENT_FILE=${configuredDeployment}`,
+    `HANDOVER_RPC_URL=${configuredRpc}`,
     `HANDOVER_SENDER_ADDRESS=${sender}`,
     `HANDOVER_RECEIVER_ADDRESS=${receiver}`,
-    `CHAIN_RPC_URL=${rpcUrl}`,
+    `CHAIN_RPC_URL=${configuredRpc}`,
     'INDEXER_ENABLED=true',
     'WEB_ENABLED=true',
     'WEB_DIR=../dist',

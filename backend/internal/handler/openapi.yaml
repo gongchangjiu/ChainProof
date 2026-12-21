@@ -12,7 +12,7 @@ info:
   license:
     name: 课程作业演示（非生产许可）
 servers:
-  - url: http://127.0.0.1:8080/api/v1
+  - url: http://127.0.0.1:18080/api/v1
     description: 本地演示（Go 后端 + Hardhat 31337）
 tags:
   - name: 系统

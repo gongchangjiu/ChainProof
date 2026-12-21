@@ -56,7 +56,7 @@ if (-not (Test-Path .env)) { Copy-Item 'D:\...\WorkBuddy\ChainProof-v1.18-202612
 go run ./cmd/server
 ```
 
-浏览器访问 `http://127.0.0.1:8080`。
+浏览器访问 `http://127.0.0.1:18080`。
 
 ### GoLand 运行配置
 

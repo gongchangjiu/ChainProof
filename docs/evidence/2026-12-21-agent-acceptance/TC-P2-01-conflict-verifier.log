@@ -1,0 +1,6 @@
+
+> chainproof@1.0.0 demo:handover:all
+> node scripts/start-handover-demo.js --with-verifier
+
+[demo] 检查端口：RPC 18747、后端 18381、核验页 5299...
+[demo] 独立核验页端口 5299 已被占用。请先停止占用该端口的程序（例如之前启动的 Chain/Backend 配置、上一次演示进程或别的服务），再重新启动；本脚本不会终止已有进程。

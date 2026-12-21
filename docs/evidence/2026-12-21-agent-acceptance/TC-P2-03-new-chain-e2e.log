@@ -1,0 +1,13 @@
+✓ 三个交接角色与全新空工作区
+✓ 交付方上传 v1，状态 draft，草稿 id=3
+✓ 交付方 EIP-712 签署交付 v1，状态 delivered
+✓ 交付方上传 v2，父承诺指向 v1；状态 draft，草稿 id=4
+✓ 交付方签署交付 v2；接收方可见两个已交付版本
+✓ 接收方核对后 EIP-712 签收 v2；v1=delivered、v2=received，尚未锚定
+✓ 锚定员准备批次 #2，root=0xc764f1b9b94d446f…，count=2
+✓ 锚定员在隔离链广播 anchorBatch，交易 0xcf43ba5f4148afdc01a9117a0fcce285a6f6224160f8af14bbcc45c50f4d6bc6，区块 8
+✓ 后端确认链上交易；批次与 v1/v2 均显示已锚定
+✓ 直接调用 getBatch 独立读回：count=2，anchor=#0x70997970C51812dc3A010C7d01b50e0d17dc79C8
+✓ 导出 v1 凭证，1564 字节
+✓ 导出 v2 凭证，1699 字节
+✓ 已保存验收样本与结果至 <隔离验证产物>

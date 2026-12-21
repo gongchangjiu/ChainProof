@@ -37,6 +37,7 @@ test('演示配置保留已有数据库地址与凭据，并刷新登记网络�
   assert.equal(envValue(merged, 'CUSTOM_SETTING'), 'keep-me');
   assert.equal(envValue(merged, 'CHAIN_RPC_URL'), 'http://127.0.0.1:18545');
   assert.equal(envValue(merged, 'WEB_ENABLED'), 'true');
+  assert.equal(envValue(merged, 'HTTP_PORT'), '18080');
   assert.equal(merged.match(/^DATABASE_URL=/gm).length, 1);
   assert.equal(merged.match(/^JWT_SECRET=/gm).length, 1);
   assert.equal(merged.match(/^CUSTOM_SETTING=keep-me$/gm).length, 1);
@@ -48,6 +49,34 @@ test('首次准备生成独立随机 JWT 密钥和默认数据库地址', () => 
   assert.equal(envValue(first, 'DATABASE_URL'), './data/chainproof-handover-demo.db');
   assert.match(envValue(first, 'JWT_SECRET'), /^[0-9a-f]{64}$/);
   assert.notEqual(envValue(first, 'JWT_SECRET'), envValue(second, 'JWT_SECRET'));
+});
+
+test('演示配置支持隔离的 RPC、后端端口与部署清单，并继续保留既有凭据', () => {
+  const existing = [
+    'DATABASE_URL=./data/my-research.db',
+    'JWT_SECRET=existing-long-term-local-secret',
+    'CUSTOM_SETTING=keep-me',
+    'HTTP_PORT=8080',
+    'HANDOVER_DEPLOYMENT_FILE=../handover-deployments/handoverLocal.json',
+    '',
+  ].join('\n');
+  const deploymentFile = path.join('C:\\', 'temp', 'chainproof-smoke', 'handoverLocal.json');
+  const merged = mergeEnv(existing, demoEnvSettings(existing, {
+    rpcUrl: 'http://127.0.0.1:28545',
+    httpPort: '28080',
+    deploymentFile,
+  }));
+  assert.equal(envValue(merged, 'HTTP_PORT'), '28080');
+  assert.equal(envValue(merged, 'HANDOVER_RPC_URL'), 'http://127.0.0.1:28545');
+  assert.equal(envValue(merged, 'CHAIN_RPC_URL'), 'http://127.0.0.1:28545');
+  assert.equal(envValue(merged, 'HANDOVER_DEPLOYMENT_FILE'), deploymentFile);
+  assert.equal(envValue(merged, 'DATABASE_URL'), './data/my-research.db');
+  assert.equal(envValue(merged, 'JWT_SECRET'), 'existing-long-term-local-secret');
+  assert.equal(envValue(merged, 'CUSTOM_SETTING'), 'keep-me');
+  assert.equal(merged.match(/^HTTP_PORT=/gm).length, 1);
+  assert.equal(merged.match(/^HANDOVER_RPC_URL=/gm).length, 1);
+  assert.equal(merged.match(/^CHAIN_RPC_URL=/gm).length, 1);
+  assert.equal(merged.match(/^HANDOVER_DEPLOYMENT_FILE=/gm).length, 1);
 });
 
 test('十六进制 chainId、同创世哈希与现存字节码可幂等复用版本登记合约', async () => {
