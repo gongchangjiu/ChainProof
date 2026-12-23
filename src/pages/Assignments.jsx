@@ -9,7 +9,7 @@ import {
   saveStudentProfile,
   updateAssignmentMeta
 } from "../lib/api";
-import { CHAIN_NAME, EXPECTED_CHAIN_ID } from "../lib/chain";
+import { CHAIN_NAME, DEPLOYMENT, EXPECTED_CHAIN_ID } from "../lib/chain";
 import {
   estimateChainNow,
   formatTime,
@@ -241,7 +241,7 @@ export default function Assignments({
       }
 
       try {
-        const studentRole = await readContract.STUDENT_ROLE();
+        const studentRole = DEPLOYMENT.studentRole || (await readContract.STUDENT_ROLE());
         const results = await Promise.all(
           roster.map(async (item) => {
             try {
@@ -277,22 +277,34 @@ export default function Assignments({
 
     setSyncingRoster(true);
     let saved = 0;
-    for (const entry of entries) {
-      try {
-        await saveStudentProfile(wallet, {
-          walletAddress: entry.address,
-          name: entry.name || "",
-          note: entry.note || ""
-        });
-        saved += 1;
-      } catch {
-        // 登录签名被拒绝或后端不可用时立即停止，避免逐条重复弹出签名请求。
-        setSyncingRoster(false);
-        return { saved, failed: entries.length - saved };
+    let aborted = false;
+    let cursor = 0;
+    const concurrency = Math.min(4, entries.length);
+
+    async function worker() {
+      while (!aborted) {
+        const index = cursor;
+        if (index >= entries.length) return;
+        cursor += 1;
+        const entry = entries[index];
+        try {
+          await saveStudentProfile(wallet, {
+            walletAddress: entry.address,
+            name: entry.name || "",
+            note: entry.note || ""
+          });
+          saved += 1;
+        } catch {
+          // 登录签名被拒绝、401 或后端不可用时立即中止，避免连弹签名框。
+          aborted = true;
+          return;
+        }
       }
     }
+
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
     setSyncingRoster(false);
-    return { saved, failed: 0 };
+    return { saved, failed: aborted ? entries.length - saved : 0 };
   }
 
   async function handleSyncRoster() {

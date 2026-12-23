@@ -1,15 +1,18 @@
+import { useMemo } from "react";
 import Icon from "../components/Icon";
 import { Badge, EmptyState, StatCard } from "../components/ui";
 import { formatTime, shortAddress, shortHash, timeAgo } from "../lib/format";
 
-function assignmentTitle(assignments, id) {
-  const found = assignments.find((item) => item.id === Number(id));
-  return found ? found.title : `成果任务 #${id}`;
-}
-
 export default function Dashboard({ data, wallet, roles, onNavigate, onGoSubmit }) {
   const { stats, assignments, submissions, batches } = data;
-  const recent = [...submissions].sort((a, b) => b.id - a.id).slice(0, 5);
+  const assignmentTitleMap = useMemo(
+    () => new Map(assignments.map((item) => [Number(item.id), item.title])),
+    [assignments]
+  );
+  const recent = useMemo(
+    () => [...submissions].sort((a, b) => b.id - a.id).slice(0, 5),
+    [submissions]
+  );
   const latest = recent[0] || null;
 
   return (
@@ -209,7 +212,7 @@ export default function Dashboard({ data, wallet, roles, onNavigate, onGoSubmit 
                           </div>
                         </div>
                       </td>
-                      <td>{assignmentTitle(assignments, item.assignmentId)}</td>
+                      <td>{assignmentTitleMap.get(Number(item.assignmentId)) || `成果任务 #${item.assignmentId}`}</td>
                       <td className="mono">{shortAddress(item.submitter)}</td>
                       <td title={formatTime(item.timestamp)}>{timeAgo(item.timestamp)}</td>
                       <td>

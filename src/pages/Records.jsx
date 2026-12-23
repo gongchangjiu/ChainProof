@@ -1,12 +1,12 @@
-import { useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import Icon from "../components/Icon";
 import { Badge, CopyButton, EmptyState, Modal, Spinner } from "../components/ui";
 import { exportReportCsv, fetchReceiptForChainSubmission } from "../lib/api";
 import { CHAIN_NAME, CONTRACT_ADDRESS, EXPECTED_CHAIN_ID } from "../lib/chain";
-import { formatTime, safeExternalUrl, shortAddress, shortHash } from "../lib/format";
+import { formatDateTime, formatTime, safeExternalUrl, shortAddress, shortHash } from "../lib/format";
 
-function assignmentTitle(assignments, id) {
-  const found = assignments.find((item) => item.id === Number(id));
+function assignmentTitleFromMap(assignmentMap, id) {
+  const found = assignmentMap.get(Number(id));
   return found ? found.title : `成果任务 #${id}`;
 }
 
@@ -33,12 +33,12 @@ function escapeHtml(value) {
   });
 }
 
-function printEvidence(item, assignments) {
-  const assignment = assignments.find((entry) => entry.id === Number(item.assignmentId));
+function printEvidence(item, assignmentMap) {
+  const assignment = assignmentMap.get(Number(item.assignmentId));
   const title = assignment?.title || `成果任务 #${item.assignmentId}`;
   const course = assignment?.course || "—";
   const externalUrl = safeExternalUrl(item.uri);
-  const generatedAt = new Date().toLocaleString("zh-CN", { hour12: false });
+  const generatedAt = formatDateTime(new Date(), { withSeconds: true });
 
   const html = `<!doctype html>
 <html lang="zh-CN">
@@ -111,11 +111,21 @@ function printEvidence(item, assignments) {
 
 export default function Records({ submissions, assignments, wallet, roles, notify }) {
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const [assignmentFilter, setAssignmentFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [selected, setSelected] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [jsonBusy, setJsonBusy] = useState(false);
+
+  const assignmentMap = useMemo(
+    () => new Map(assignments.map((item) => [Number(item.id), item])),
+    [assignments]
+  );
+  const filterKey = `${deferredQuery}|${assignmentFilter}|${statusFilter}|${pageSize}|${wallet?.account || ""}`;
+  const prevFilterKeyRef = useRef(filterKey);
 
   async function handleExport() {
     if (!wallet) {
@@ -143,7 +153,7 @@ export default function Records({ submissions, assignments, wallet, roles, notif
   }
 
   function handlePrint(item) {
-    if (!printEvidence(item, assignments)) {
+    if (!printEvidence(item, assignmentMap)) {
       notify("浏览器拦截了新窗口，请允许弹窗后重试", "error");
     }
   }
@@ -171,8 +181,7 @@ export default function Records({ submissions, assignments, wallet, roles, notif
           error?.status === 404 ? "index-pending" : "backend-unavailable";
         receipt = {
           submission: item,
-          assignment:
-            assignments.find((entry) => entry.id === Number(item.assignmentId)) || null,
+          assignment: assignmentMap.get(Number(item.assignmentId)) || null,
           merkle: null,
           hasMerkle: false,
           merkleUnavailableReason,
@@ -213,7 +222,7 @@ export default function Records({ submissions, assignments, wallet, roles, notif
   }
 
   const filtered = useMemo(() => {
-    const keyword = query.trim().toLowerCase();
+    const keyword = deferredQuery.trim().toLowerCase();
 
     return submissions
       .filter((item) => {
@@ -229,11 +238,29 @@ export default function Records({ submissions, assignments, wallet, roles, notif
           item.fileName.toLowerCase().includes(keyword) ||
           item.fileHash.toLowerCase().includes(keyword) ||
           item.submitter.toLowerCase().includes(keyword) ||
-          assignmentTitle(assignments, item.assignmentId).toLowerCase().includes(keyword)
+          assignmentTitleFromMap(assignmentMap, item.assignmentId).toLowerCase().includes(keyword)
         );
       })
       .sort((a, b) => b.id - a.id);
-  }, [submissions, assignments, query, assignmentFilter, statusFilter]);
+  }, [submissions, assignmentMap, deferredQuery, assignmentFilter, statusFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = prevFilterKeyRef.current !== filterKey ? 1 : Math.min(page, totalPages);
+  useEffect(() => {
+    if (prevFilterKeyRef.current !== filterKey) {
+      prevFilterKeyRef.current = filterKey;
+      if (page !== 1) setPage(1);
+      return;
+    }
+    if (page > totalPages) setPage(totalPages);
+  }, [filterKey, page, totalPages]);
+
+  const pagedRows = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filtered.slice(start, start + pageSize);
+  }, [filtered, safePage, pageSize]);
+  const rangeStart = filtered.length === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const rangeEnd = filtered.length === 0 ? 0 : Math.min(safePage * pageSize, filtered.length);
 
   return (
     <div className="page-stack">
@@ -288,8 +315,13 @@ export default function Records({ submissions, assignments, wallet, roles, notif
 
         <div className="records-summary">
           <span>
-            共 <strong>{submissions.length}</strong> 条记录，当前显示{" "}
+            共 <strong>{submissions.length}</strong> 条记录，筛选匹配{" "}
             <strong>{filtered.length}</strong> 条
+            {filtered.length > 0 ? (
+              <>
+                （当前第 <strong>{rangeStart}–{rangeEnd}</strong> 条）
+              </>
+            ) : null}
           </span>
           <span className="mono muted">链上数据 · 按记录编号倒序</span>
         </div>
@@ -319,7 +351,7 @@ export default function Records({ submissions, assignments, wallet, roles, notif
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((item) => {
+                {pagedRows.map((item) => {
                   const status = statusOf(item);
                   return (
                     <tr key={item.id} className="clickable" onClick={() => setSelected(item)}>
@@ -335,7 +367,7 @@ export default function Records({ submissions, assignments, wallet, roles, notif
                           </div>
                         </div>
                       </td>
-                      <td>{assignmentTitle(assignments, item.assignmentId)}</td>
+                      <td>{assignmentTitleFromMap(assignmentMap, item.assignmentId)}</td>
                       <td className="mono">{shortAddress(item.submitter)}</td>
                       <td>{formatTime(item.timestamp)}</td>
                       <td>
@@ -353,6 +385,42 @@ export default function Records({ submissions, assignments, wallet, roles, notif
             </table>
           </div>
         )}
+
+        {filtered.length > 0 ? (
+          <div className="pagination">
+            <span className="muted small">
+              第 {safePage} / {totalPages} 页 · 每页
+            </span>
+            <select
+              className="input select"
+              style={{ width: "auto", minWidth: 88, padding: "4px 8px" }}
+              value={pageSize}
+              onChange={(event) => setPageSize(Number(event.target.value))}
+              aria-label="每页显示条数"
+            >
+              <option value={25}>25 条</option>
+              <option value={50}>50 条</option>
+            </select>
+            <div className="button-row">
+              <button
+                type="button"
+                className="btn btn-ghost sm"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                上一页
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost sm"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                下一页
+              </button>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <Modal
@@ -365,7 +433,7 @@ export default function Records({ submissions, assignments, wallet, roles, notif
             <div className="detail-grid">
               <div>
                 <span>所属成果任务</span>
-                <strong>{assignmentTitle(assignments, selected.assignmentId)}</strong>
+                <strong>{assignmentTitleFromMap(assignmentMap, selected.assignmentId)}</strong>
               </div>
               <div>
                 <span>提交者</span>

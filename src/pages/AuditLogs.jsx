@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import Icon from "../components/Icon";
 import { Badge, EmptyState, Spinner } from "../components/ui";
 import { fetchAuditLogs } from "../lib/api";
+import { formatDateTime } from "../lib/format";
 
 const ACTION_OPTIONS = [
   { value: "", label: "全部动作" },
@@ -34,16 +35,7 @@ function actionTone(action) {
 }
 
 function formatLogTime(value) {
-  if (!value) return "—";
-  return new Date(value).toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false
-  });
+  return formatDateTime(value, { withSeconds: true });
 }
 
 export default function AuditLogs({ wallet, roles }) {

@@ -34,13 +34,15 @@ export default function Stats({ wallet, roles, notify }) {
   const [serverAssignments, setServerAssignments] = useState([]);
   const [students, setStudents] = useState([]);
   const [assignmentId, setAssignmentId] = useState("");
+  const [exportAssignmentId, setExportAssignmentId] = useState("");
   const [studentId, setStudentId] = useState("");
   const [assignmentStats, setAssignmentStats] = useState(null);
   const [studentStats, setStudentStats] = useState(null);
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [loading, setLoading] = useState(false);
-  const [detailLoading, setDetailLoading] = useState("");
+  const [assignmentLoading, setAssignmentLoading] = useState(false);
+  const [studentLoading, setStudentLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
   const [refreshTick, setRefreshTick] = useState(0);
@@ -83,7 +85,7 @@ export default function Stats({ wallet, roles, notify }) {
     let cancelled = false;
 
     async function loadAssignmentStats() {
-      setDetailLoading("assignment");
+      setAssignmentLoading(true);
       try {
         const data = await fetchAssignmentStats(wallet, assignmentId);
         if (!cancelled) setAssignmentStats(data);
@@ -93,7 +95,7 @@ export default function Stats({ wallet, roles, notify }) {
           notify(loadError?.message || "读取成果任务统计失败", "error");
         }
       } finally {
-        if (!cancelled) setDetailLoading("");
+        if (!cancelled) setAssignmentLoading(false);
       }
     }
 
@@ -111,7 +113,7 @@ export default function Stats({ wallet, roles, notify }) {
     let cancelled = false;
 
     async function loadStudentStats() {
-      setDetailLoading("student");
+      setStudentLoading(true);
       try {
         const data = await fetchStudentStats(wallet, studentId);
         if (!cancelled) setStudentStats(data);
@@ -121,7 +123,7 @@ export default function Stats({ wallet, roles, notify }) {
           notify(loadError?.message || "读取研究者统计失败", "error");
         }
       } finally {
-        if (!cancelled) setDetailLoading("");
+        if (!cancelled) setStudentLoading(false);
       }
     }
 
@@ -131,9 +133,9 @@ export default function Stats({ wallet, roles, notify }) {
     };
   }, [wallet, roles?.teacher, studentId, notify]);
 
-  const selectedAssignment = useMemo(
-    () => serverAssignments.find((item) => String(item.id) === String(assignmentId)),
-    [serverAssignments, assignmentId]
+  const selectedExportAssignment = useMemo(
+    () => serverAssignments.find((item) => String(item.id) === String(exportAssignmentId)),
+    [serverAssignments, exportAssignmentId]
   );
 
   async function handleExport() {
@@ -145,7 +147,7 @@ export default function Stats({ wallet, roles, notify }) {
     setExporting(true);
     try {
       const { blob, filename } = await exportReportCsv(wallet, {
-        chainAssignmentId: selectedAssignment?.chainAssignmentId || "",
+        chainAssignmentId: selectedExportAssignment?.chainAssignmentId || "",
         from: toIsoStart(fromDate),
         to: toIsoEnd(toDate)
       });
@@ -286,7 +288,7 @@ export default function Stats({ wallet, roles, notify }) {
                 </select>
               </Field>
 
-              {detailLoading === "assignment" ? (
+              {assignmentLoading ? (
                 <div className="inline-loading">
                   <Spinner /> 正在读取成果任务统计…
                 </div>
@@ -343,7 +345,7 @@ export default function Stats({ wallet, roles, notify }) {
                 </select>
               </Field>
 
-              {detailLoading === "student" ? (
+              {studentLoading ? (
                 <div className="inline-loading">
                   <Spinner /> 正在读取研究者统计…
                 </div>
@@ -385,8 +387,8 @@ export default function Stats({ wallet, roles, notify }) {
           <Field label="成果任务筛选" hint="不选则导出全部成果任务">
             <select
               className="input select"
-              value={assignmentId}
-              onChange={(event) => setAssignmentId(event.target.value)}
+              value={exportAssignmentId}
+              onChange={(event) => setExportAssignmentId(event.target.value)}
             >
               <option value="">全部成果任务</option>
               {serverAssignments.map((item) => (

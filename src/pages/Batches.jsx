@@ -2,9 +2,20 @@ import { useEffect, useMemo, useState } from "react";
 import Icon from "../components/Icon";
 import { Badge, EmptyState, Spinner } from "../components/ui";
 import { clearApiToken, confirmBatchOnServer, fetchServerManifests } from "../lib/api";
-import { CHAIN_NAME, CONTRACT_ADDRESS, EXPECTED_CHAIN_ID } from "../lib/chain";
+import {
+  CHAIN_NAME,
+  CONTRACT_ADDRESS,
+  DEPLOYMENT_BLOCK,
+  EXPECTED_CHAIN_ID,
+  normalizeBatch
+} from "../lib/chain";
 import { formatTime, shortAddress, shortHash } from "../lib/format";
-import { buildMerkleTree, getProof, submissionLeaf } from "../lib/merkle";
+import {
+  buildMerkleTree,
+  getProof,
+  submissionLeaf,
+  verifyBatchManifestLocal
+} from "../lib/merkle";
 
 const STORAGE_KEY_PREFIX = "chainproof_batch_manifests_v1";
 
@@ -76,25 +87,31 @@ export default function Batches({
       try {
         const serverManifests = await fetchServerManifests(wallet);
         if (cancelled || serverManifests.length === 0) return;
-        let merged = loadManifests(account);
+        // 内存中合并全部服务端清单后单次写回 localStorage，消除 O(N^2) 序列化。
+        const mergedMap = new Map(
+          loadManifests(account).map((item) => [Number(item.batchId), item])
+        );
         for (const manifest of serverManifests) {
-          const existing = merged.find(
-            (item) => Number(item.batchId) === Number(manifest.batchId)
-          );
-          // 服务端清单不保存 txHash；合并时保留本地已有的交易哈希，避免“同步到后端”按钮消失。
-          const next = existing?.txHash && !manifest.txHash
-            ? {
-                ...manifest,
-                txHash: existing.txHash,
-                contract: manifest.contract || existing.contract,
-                chainId: manifest.chainId || existing.chainId
-              }
-            : manifest;
-          merged = saveManifest(account, next);
+          const batchKey = Number(manifest.batchId);
+          const existing = mergedMap.get(batchKey);
+          const next =
+            existing?.txHash && !manifest.txHash
+              ? {
+                  ...manifest,
+                  txHash: existing.txHash,
+                  contract: manifest.contract || existing.contract,
+                  chainId: manifest.chainId || existing.chainId
+                }
+              : manifest;
+          mergedMap.set(batchKey, next);
         }
-        setManifests(merged);
+        const mergedList = Array.from(mergedMap.values()).sort(
+          (a, b) => Number(b.batchId) - Number(a.batchId)
+        );
+        setManifests(saveManifests(account, mergedList));
       } catch (loadError) {
-        if (loadError.status === 401) clearApiToken();
+        if (cancelled) return;
+        if (loadError?.status === 401) clearApiToken();
       }
     }
 
@@ -121,18 +138,27 @@ export default function Batches({
     });
   }, [batches, account]);
 
-  const manifestByBatch = new Map(manifests.map((item) => [Number(item.batchId), item]));
-  const latestBatch = batches.length
-    ? [...batches].sort((a, b) => Number(b.id) - Number(a.id))[0]
-    : null;
-  const currentRoot = useMemo(() => {
-    if (submissions.length === 0) return "";
+  const manifestByBatch = useMemo(
+    () => new Map(manifests.map((item) => [Number(item.batchId), item])),
+    [manifests]
+  );
+  const sortedBatches = useMemo(
+    () => [...batches].sort((a, b) => Number(b.id) - Number(a.id)),
+    [batches]
+  );
+  const latestBatch = sortedBatches[0] || null;
+  // 按 submissions 缓存建树，保证项目负责人与研究者只读视图都能准确展示 allAnchored 状态，并供 handleAnchor 复用。
+  const currentTree = useMemo(() => {
+    if (submissions.length === 0) return null;
     const ordered = [...submissions].sort((a, b) => Number(a.id) - Number(b.id));
-    return buildMerkleTree(ordered.map(submissionLeaf)).root;
+    const leaves = ordered.map(submissionLeaf);
+    const { root, layers } = buildMerkleTree(leaves);
+    return { ordered, leaves, root, layers };
   }, [submissions]);
+  const currentRoot = currentTree?.root || "";
   const allAnchored =
     Boolean(latestBatch) &&
-    submissions.length > 0 &&
+    Boolean(currentTree) &&
     Number(latestBatch.count) === submissions.length &&
     String(latestBatch.root).toLowerCase() === String(currentRoot).toLowerCase();
 
@@ -158,11 +184,14 @@ export default function Batches({
 
     setAnchoring(true);
     try {
-      const orderedSubmissions = [...submissions].sort(
-        (a, b) => Number(a.id) - Number(b.id)
-      );
-      const leaves = orderedSubmissions.map(submissionLeaf);
-      const { root, layers } = buildMerkleTree(leaves);
+      const tree =
+        currentTree ||
+        (() => {
+          const ordered = [...submissions].sort((a, b) => Number(a.id) - Number(b.id));
+          const leaves = ordered.map(submissionLeaf);
+          return { ordered, leaves, ...buildMerkleTree(leaves) };
+        })();
+      const { ordered: orderedSubmissions, leaves, root, layers } = tree;
       const tx = await contract.anchorBatch(root, orderedSubmissions.length);
       const receipt = await tx.wait();
 
@@ -248,25 +277,25 @@ export default function Batches({
     setVerification(null);
 
     try {
-      const results = await Promise.all(
-        manifest.entries.map(async (entry) => {
-          const valid = await readContract.verifyBatchProof(
-            manifest.batchId,
-            entry.leaf,
-            entry.proof
-          );
-          return { submissionId: entry.submissionId, valid };
-        })
+      // 从链上获取权威批次根（仅 1 次 RPC，取代对 N 条记录发 N 次 verifyBatchProof RPC），
+      // 再在本地严格校验条目数、去重、重算叶子与路径长度（闭环 KI-15）。
+      const latestChainBatches = Array.from(await readContract.getBatches()).map(normalizeBatch);
+      const chainBatch = latestChainBatches.find(
+        (item) => Number(item.id) === Number(manifest.batchId)
       );
+      if (!chainBatch) {
+        notify("链上不存在该批次，无法验证", "error");
+        return;
+      }
 
-      const passed = results.filter((item) => item.valid).length;
-      setVerification({ batchId: manifest.batchId, passed, total: results.length });
+      const check = verifyBatchManifestLocal(manifest, chainBatch);
+      setVerification({ batchId: manifest.batchId, passed: check.passed, total: check.total });
       notify(
-        passed === results.length ? "全部 Merkle 证明验证通过" : "部分证明未通过",
-        passed === results.length ? "success" : "error"
+        check.ok ? "全部 Merkle 证明验证通过" : check.reason || "部分证明未通过",
+        check.ok ? "success" : "error"
       );
     } catch (verifyError) {
-      notify(verifyError?.shortMessage || "验证失败", "error");
+      notify(verifyError?.shortMessage || verifyError?.message || "验证失败", "error");
     } finally {
       setVerifyingId(null);
     }
@@ -321,13 +350,24 @@ export default function Batches({
     let txHash = "";
     try {
       if (readContract?.filters?.BatchAnchored) {
-        const events = await readContract.queryFilter(
-          readContract.filters.BatchAnchored(batch.id),
-          0,
-          "latest"
-        );
-        if (events.length > 0) {
-          txHash = events[events.length - 1].transactionHash || "";
+        const filter = readContract.filters.BatchAnchored(batch.id);
+        const startBlock = DEPLOYMENT_BLOCK > 0 ? DEPLOYMENT_BLOCK : 0;
+        const latestBlockNum = await readContract.runner?.getBlockNumber?.();
+        if (Number.isInteger(latestBlockNum) && latestBlockNum >= startBlock) {
+          const windowSize = 2000;
+          for (let to = latestBlockNum; to >= startBlock; to -= windowSize) {
+            const from = Math.max(startBlock, to - windowSize + 1);
+            const events = await readContract.queryFilter(filter, from, to);
+            if (events.length > 0) {
+              txHash = events[events.length - 1].transactionHash || "";
+              break;
+            }
+          }
+        } else {
+          const events = await readContract.queryFilter(filter, startBlock, "latest");
+          if (events.length > 0) {
+            txHash = events[events.length - 1].transactionHash || "";
+          }
         }
       }
     } catch {
@@ -388,6 +428,10 @@ export default function Batches({
       }
       if (String(chainBatch.root).toLowerCase() !== String(parsed.root).toLowerCase()) {
         throw new Error("清单 root 与链上批次不一致，可能来自旧链或已被篡改");
+      }
+      const check = verifyBatchManifestLocal(parsed, chainBatch);
+      if (!check.ok) {
+        throw new Error(check.reason || "清单内容校验失败，可能已被篡改");
       }
 
       setManifests(saveManifest(account, parsed));
@@ -508,10 +552,7 @@ export default function Batches({
         </div>
       ) : (
         <div className="batch-list">
-          {batches
-            .slice()
-            .sort((a, b) => b.id - a.id)
-            .map((batch) => {
+          {sortedBatches.map((batch) => {
               const manifest = manifestByBatch.get(batch.id);
               const result = verification?.batchId === batch.id ? verification : null;
 

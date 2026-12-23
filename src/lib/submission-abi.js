@@ -1,0 +1,42 @@
+// 与 contracts/SubmissionRegistry.sol 严格逐项对齐的 Human-Readable ABI，
+// 避免把 20+ KB 的完整 JSON ABI 重复打进浏览器首屏包（磁盘 src/deployment.json 仍保持完整供后端与脚本读取）。
+export const SUBMISSION_REGISTRY_ABI = [
+  "function TEACHER_ROLE() view returns (bytes32)",
+  "function STUDENT_ROLE() view returns (bytes32)",
+  "function hasRole(bytes32 role, address account) view returns (bool)",
+  "function createAssignment(string title, string course, uint64 deadline) returns (uint256)",
+  "function setAssignmentActive(uint256 assignmentId, bool active)",
+  "function grantStudent(address student)",
+  "function revokeStudent(address student)",
+  "function submit(uint256 assignmentId, bytes32 fileHash, string fileName, string uri, uint256 nonce, uint256 signatureDeadline, bytes signature) returns (uint256)",
+  "function anchorBatch(bytes32 root, uint32 count) returns (uint256)",
+  "function verifyBatchProof(uint256 batchId, bytes32 leaf, bytes32[] proof) view returns (bool)",
+  "function getAssignments() view returns ((uint256 id, string title, string course, uint64 deadline, uint64 createdAt, address creator, bool active)[])",
+  "function getAssignment(uint256 assignmentId) view returns ((uint256 id, string title, string course, uint64 deadline, uint64 createdAt, address creator, bool active))",
+  "function getSubmissionCount() view returns (uint256)",
+  "function getSubmission(uint256 id) view returns ((uint256 id, uint256 assignmentId, address submitter, bytes32 fileHash, string fileName, string uri, uint64 timestamp, bool late, bool duplicate))",
+  "function getSubmissionsByAssignment(uint256 assignmentId) view returns ((uint256 id, uint256 assignmentId, address submitter, bytes32 fileHash, string fileName, string uri, uint64 timestamp, bool late, bool duplicate)[])",
+  "function getAllSubmissions() view returns ((uint256 id, uint256 assignmentId, address submitter, bytes32 fileHash, string fileName, string uri, uint64 timestamp, bool late, bool duplicate)[])",
+  "function getRecentSubmissions(uint256 limit) view returns ((uint256 id, uint256 assignmentId, address submitter, bytes32 fileHash, string fileName, string uri, uint64 timestamp, bool late, bool duplicate)[])",
+  "function getBatches() view returns ((uint256 id, bytes32 root, uint32 count, uint64 timestamp, address anchor)[])",
+  "function getStats() view returns (uint256 assignments, uint256 submissions, uint256 batches, uint256 duplicates)",
+  "function getFirstSubmissionByHash(bytes32 fileHash) view returns ((uint256 id, uint256 assignmentId, address submitter, bytes32 fileHash, string fileName, string uri, uint64 timestamp, bool late, bool duplicate))",
+  "function nonces(address) view returns (uint256)",
+  "function hashRecorded(bytes32) view returns (bool)",
+  "function firstSubmissionIdByHash(bytes32) view returns (uint256)",
+
+  "event AssignmentCreated(uint256 indexed id, string title, string course, uint64 deadline, address indexed creator)",
+  "event AssignmentStatusChanged(uint256 indexed id, bool active)",
+  "event Submitted(uint256 indexed id, uint256 indexed assignmentId, address indexed submitter, bytes32 fileHash, string fileName, string uri, uint64 timestamp, bool late, bool duplicate)",
+  "event DuplicateDetected(bytes32 indexed fileHash, uint256 firstSubmissionId, uint256 indexed duplicateSubmissionId, address indexed submitter)",
+  "event BatchAnchored(uint256 indexed batchId, bytes32 root, uint32 count, uint64 timestamp, address indexed anchor)",
+  "event StudentAuthorized(address indexed student, bool allowed)",
+
+  "error AccessControlBadConfirmation()",
+  "error AccessControlUnauthorizedAccount(address account, bytes32 neededRole)",
+  "error ECDSAInvalidSignature()",
+  "error ECDSAInvalidSignatureLength(uint256 length)",
+  "error ECDSAInvalidSignatureS(bytes32 s)",
+  "error InvalidShortString()",
+  "error StringTooLong(string str)"
+];

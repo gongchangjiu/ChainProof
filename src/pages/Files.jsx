@@ -2,18 +2,10 @@ import { useEffect, useState } from "react";
 import Icon from "../components/Icon";
 import { Badge, CopyButton, EmptyState, Spinner } from "../components/ui";
 import { deleteServerFile, downloadServerFile, fetchFiles } from "../lib/api";
-import { formatBytes, shortHash } from "../lib/format";
+import { formatBytes, formatDateTime, shortHash } from "../lib/format";
 
 function formatFileTime(value) {
-  if (!value) return "—";
-  return new Date(value).toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  });
+  return formatDateTime(value);
 }
 
 export default function Files({ wallet, roles, notify }) {
