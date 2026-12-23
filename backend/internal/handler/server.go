@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 
 	"chainproof/backend/internal/auth"
@@ -31,6 +32,7 @@ const (
 
 type roleCacheEntry struct {
 	teacher bool
+	failed  bool
 	expires time.Time
 }
 
@@ -45,6 +47,8 @@ type Server struct {
 
 	roleCacheMu sync.Mutex
 	roleCache   map[string]roleCacheEntry
+	roleGen     atomic.Uint64
+	roleGroup   singleflight.Group
 
 	chainCache *chainReadCache
 
@@ -96,6 +100,7 @@ func (s *Server) ResetChainCaches() {
 		s.chainCache.Reset()
 	}
 	s.roleCacheMu.Lock()
+	s.roleGen.Add(1)
 	clear(s.roleCache)
 	s.roleCacheMu.Unlock()
 }
@@ -416,6 +421,8 @@ func (s *Server) authRequired() gin.HandlerFunc {
 			fail(c, http.StatusForbidden, 40301, "账户已被禁用")
 			return
 		}
+		// 复用带 60s TTL 缓存的链上角色对账，确保前端跳过冗余 /auth/me 后仍及时感知链上升权/撤权。
+		s.reconcileChainTeacherRoleWithContext(c.Request.Context(), &user)
 
 		c.Set(contextUserKey, user)
 		c.Next()

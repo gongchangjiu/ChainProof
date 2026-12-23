@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -316,4 +318,344 @@ type dynamicLatestReader struct {
 
 func (d *dynamicLatestReader) LatestBlock(ctx context.Context) (uint64, error) {
 	return d.fn(ctx)
+}
+
+func TestAuthRequiredReconcilesChainTeacherRoleWithoutAuthMe(t *testing.T) {
+	server, db, _ := newTestServer(t, "0x0000000000000000000000000000000000000001")
+	mock := &cacheTestChainReader{}
+	server.chain = mock
+
+	user := model.User{
+		WalletAddress: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+		Role:          "student",
+		Status:        "active",
+	}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	token, err := server.jwt.Issue(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 链上升为负责人后，无需调用 /auth/me，直接请求 /api/v1/users 应返回 200
+	mock.isTeacher.Store(true)
+	req1 := httptest.NewRequest(http.MethodGet, "/api/v1/users", nil)
+	req1.Header.Set("Authorization", "Bearer "+token)
+	rec1 := httptest.NewRecorder()
+	server.Router().ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("expected 200 after on-chain teacher grant without /auth/me, got %d body=%s", rec1.Code, rec1.Body.String())
+	}
+
+	// 2. 链上撤权且角色缓存到期后，直接请求 /api/v1/users 应返回 403
+	mock.isTeacher.Store(false)
+	server.ResetChainCaches()
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/users", nil)
+	req2.Header.Set("Authorization", "Bearer "+token)
+	rec2 := httptest.NewRecorder()
+	server.Router().ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 after on-chain teacher revoke without /auth/me, got %d body=%s", rec2.Code, rec2.Body.String())
+	}
+}
+
+type roleTestChainReader struct {
+	cacheTestChainReader
+	hasRoleFn func(context.Context, string, string) (bool, error)
+}
+
+func (r *roleTestChainReader) HasRole(ctx context.Context, role, addr string) (bool, error) {
+	return r.hasRoleFn(ctx, role, addr)
+}
+
+func TestReconcileTeacherRoleSingleflightBackoffAndGenerationGuard(t *testing.T) {
+	server, db, _ := newTestServer(t, "0x0000000000000000000000000000000000000001")
+	user := model.User{
+		WalletAddress: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+		Role:          "student",
+		Status:        "active",
+	}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 并发 8 次角色对账，通过 singleflight 合并为 1 次 HasRole
+	var calls atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce sync.Once
+	server.chain = &roleTestChainReader{
+		hasRoleFn: func(ctx context.Context, _, _ string) (bool, error) {
+			calls.Add(1)
+			startOnce.Do(func() { close(started) })
+			<-release
+			return true, nil
+		},
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			u := user
+			server.reconcileChainTeacherRoleWithContext(context.Background(), &u)
+		}()
+	}
+	<-started
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected concurrent role checks coalesced to 1 HasRole call, got %d", got)
+	}
+
+	// 2. HasRole 失败后写入短期退避缓存，后续请求不会反复阻塞打链 RPC
+	server.ResetChainCaches()
+	calls.Store(0)
+	server.chain = &roleTestChainReader{
+		hasRoleFn: func(context.Context, string, string) (bool, error) {
+			calls.Add(1)
+			return false, errors.New("rpc down")
+		},
+	}
+	for i := 0; i < 4; i++ {
+		u := user
+		server.reconcileChainTeacherRoleWithContext(context.Background(), &u)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected failed HasRole to back off instead of retrying every request, got %d calls", got)
+	}
+
+	// 3. 在途 HasRole 返回前若发生 ResetChainCaches，旧代际结果不得写回缓存
+	server.ResetChainCaches()
+	oldStarted := make(chan struct{})
+	oldRelease := make(chan struct{})
+	var oldOnce sync.Once
+	server.chain = &roleTestChainReader{
+		hasRoleFn: func(context.Context, string, string) (bool, error) {
+			oldOnce.Do(func() { close(oldStarted) })
+			<-oldRelease
+			return true, nil
+		},
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		u := user
+		server.reconcileChainTeacherRoleWithContext(context.Background(), &u)
+	}()
+	<-oldStarted
+	server.ResetChainCaches()
+	close(oldRelease)
+	<-done
+	if _, cached, _ := server.cachedTeacherRole(user.WalletAddress); cached {
+		t.Fatal("stale in-flight HasRole result must not populate roleCache after ResetChainCaches")
+	}
+}
+
+func TestUploadStreamTruncatedReturns413AndPlainFileFieldIgnored(t *testing.T) {
+	server, db, _ := newTestServer(t, "0x0000000000000000000000000000000000000001")
+	user := model.User{
+		WalletAddress: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+		Role:          "student",
+		Status:        "active",
+	}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	token, err := server.jwt.Issue(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 截断的 multipart 文件流必须返回 413（与基线 ParseMultipartForm 一致），而不是 500
+	truncated := "--bound123\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nhello truncated"
+	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/files", strings.NewReader(truncated))
+	req1.Header.Set("Authorization", "Bearer "+token)
+	req1.Header.Set("Content-Type", "multipart/form-data; boundary=bound123")
+	rec1 := httptest.NewRecorder()
+	server.Router().ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for truncated multipart upload, got %d body=%s", rec1.Code, rec1.Body.String())
+	}
+
+	// 2. 普通无 filename 的 file 表单字段在前、真实文件在后：应忽略普通字段并正常上传
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	if err := mw.WriteField("file", "plain-text-field"); err != nil {
+		t.Fatal(err)
+	}
+	part, err := mw.CreateFormFile("file", "real.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write([]byte("real file content"))
+	_ = mw.Close()
+
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/files", &body)
+	req2.Header.Set("Authorization", "Bearer "+token)
+	req2.Header.Set("Content-Type", mw.FormDataContentType())
+	rec2 := httptest.NewRecorder()
+	server.Router().ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusCreated {
+		t.Fatalf("expected 201 when plain file field precedes real file, got %d body=%s", rec2.Code, rec2.Body.String())
+	}
+}
+
+func TestGzip304AndHeadPreserveVaryAndWeakETag(t *testing.T) {
+	server, _, _ := newTestServer(t, "")
+
+	// 1. 首次 GET /api/v1/openapi.yaml (Accept-Encoding: gzip) 获取弱 ETag
+	req1 := httptest.NewRequest(http.MethodGet, "/api/v1/openapi.yaml", nil)
+	req1.Header.Set("Accept-Encoding", "gzip")
+	rec1 := httptest.NewRecorder()
+	server.Router().ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("expected 200 for openapi, got %d", rec1.Code)
+	}
+	etag := rec1.Header().Get("ETag")
+	if !strings.HasPrefix(etag, "W/") {
+		t.Fatalf("expected weak ETag on gzipped 200, got %q", etag)
+	}
+
+	// 2. 条件请求命中 304 时，同样必须携带 Vary: Accept-Encoding 且返回弱 ETag
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/openapi.yaml", nil)
+	req2.Header.Set("Accept-Encoding", "gzip")
+	req2.Header.Set("If-None-Match", etag)
+	rec2 := httptest.NewRecorder()
+	server.Router().ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 for matching If-None-Match, got %d", rec2.Code)
+	}
+	if !strings.HasPrefix(rec2.Header().Get("ETag"), "W/") {
+		t.Fatalf("expected weak ETag on gzipped 304, got %q", rec2.Header().Get("ETag"))
+	}
+	if !strings.Contains(strings.ToLower(rec2.Header().Get("Vary")), "accept-encoding") {
+		t.Fatalf("expected Vary: Accept-Encoding on gzipped 304, got %q", rec2.Header().Get("Vary"))
+	}
+}
+
+func TestCorruptedLegacyManifestBackfillFallsBackInsteadOf404(t *testing.T) {
+	server, db, _ := newTestServer(t, "")
+	batch := model.Batch{
+		ChainBatchID: 7,
+		Root:         "0x" + strings.Repeat("aa", 32),
+		Count:        1,
+		BlockNumber:  10,
+	}
+	if err := db.Create(&batch).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 写入一份旧版损坏清单（leaf 与 batch.Root 不匹配）
+	corruptManifest := `{"version":1,"batchId":7,"root":"0x` + strings.Repeat("aa", 32) + `","count":1,"entries":[{"submissionId":42,"assignmentId":1,"fileName":"a.txt","fileHash":"0x` + strings.Repeat("11", 32) + `","submitter":"0x70997970c51812dc3a010c7d01b50e0d17dc79c8","timestamp":1700000000,"leaf":"0x` + strings.Repeat("bb", 32) + `","proof":[]}]}`
+	if err := db.Create(&model.BatchManifest{
+		BatchID:      batch.ID,
+		ManifestJSON: corruptManifest,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 清空 backfilled 标记并重跑回填：遇到损坏条目不得把全库标记为已完整回填
+	db.Where("key = ?", manifestEntriesBackfilledKey).Delete(&model.SyncState{})
+	server.manifestEntriesBackfilled.Store(false)
+	server.backfillManifestEntries()
+	if server.manifestEntriesBackfilled.Load() {
+		t.Fatal("expected backfill with corrupted legacy entry not to set manifestEntriesBackfilled=true")
+	}
+
+	// 调用 /batches/:id/verify（:id 为数据库 batch.ID）传 submissionId=42：必须回退读取原清单返回 200 valid:false，而不是伪装成 404
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/batches/"+uintToString(batch.ID)+"/verify", strings.NewReader(`{"submissionId":42}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	server.Router().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 valid:false fallback for corrupted manifest entry, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Data struct {
+			Valid bool `json:"valid"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Data.Valid {
+		t.Fatal("expected corrupted legacy manifest entry to verify as valid=false")
+	}
+}
+
+type anchorHashReader struct {
+	cacheTestChainReader
+	blockHashFn func(context.Context, uint64) (string, error)
+}
+
+func (r *anchorHashReader) BlockHash(ctx context.Context, block uint64) (string, error) {
+	return r.blockHashFn(ctx, block)
+}
+
+func TestChainReadCacheAnchorCheckDetectsChainResetWithoutWaitingForIndexer(t *testing.T) {
+	cache := newChainReadCache()
+	cache.SetCheckpointState(20, "0xoldhash")
+	gen := cache.Generation()
+	cache.SetFirstSubmissionByHash(gen, "0x"+strings.Repeat("ab", 32), chain.Submission{ID: 1})
+
+	// 强制令 3s 锚点探测到期，模拟链已重启但 Indexer 尚未轮询
+	cache.mu.Lock()
+	cache.anchorVerifiedExp = time.Now().Add(-time.Second)
+	cache.mu.Unlock()
+
+	reader := &anchorHashReader{
+		blockHashFn: func(context.Context, uint64) (string, error) {
+			return "0xnewhash", nil
+		},
+	}
+	if cache.EnsureChainAnchorFresh(context.Background(), reader) {
+		t.Fatal("expected EnsureChainAnchorFresh to detect drifted checkpoint hash and return false")
+	}
+	if _, ok := cache.GetFirstSubmissionByHash("0x" + strings.Repeat("ab", 32)); ok {
+		t.Fatal("expected stale cached submission to be evicted immediately on anchor mismatch")
+	}
+}
+
+func TestExportReportCursorPaginationComplete(t *testing.T) {
+	server, db, _ := newTestServer(t, "")
+	teacher := model.User{
+		WalletAddress: "0x0000000000000000000000000000000000000001",
+		Role:          "teacher",
+		Status:        "active",
+	}
+	if err := db.Create(&teacher).Error; err != nil {
+		t.Fatal(err)
+	}
+	token, err := server.jwt.Issue(teacher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		if err := db.Create(&model.Submission{
+			ChainSubmissionID: uint64(i),
+			AssignmentID:      1,
+			Submitter:         teacher.WalletAddress,
+			FileName:          "f.txt",
+			FileHash:          "0x" + strings.Repeat("1", 63) + string(rune('0'+i)),
+			BlockTime:         time.Now(),
+			TxHash:            "0x" + strings.Repeat("2", 63) + string(rune('0'+i)),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/reports/export", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	server.Router().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for CSV export, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	lines := strings.Split(strings.TrimSpace(rec.Body.String()), "\n")
+	if len(lines) != 6 {
+		t.Fatalf("expected header + 5 rows = 6 CSV lines, got %d", len(lines))
+	}
 }
