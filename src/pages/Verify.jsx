@@ -1,16 +1,15 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Icon from "../components/Icon";
 import { Badge, CopyButton, EmptyState, Field, Spinner } from "../components/ui";
 import { normalizeSubmission } from "../lib/chain";
 import { formatTime, isValidHash, safeExternalUrl, shortAddress, shortHash } from "../lib/format";
 import { sha256File } from "../lib/hash";
 
-function assignmentTitle(assignments, id) {
-  const found = assignments.find((item) => item.id === Number(id));
-  return found ? found.title : `成果任务 #${id}`;
-}
-
 export default function Verify({ readContract, assignments, submissions, notify }) {
+  const assignmentTitleMap = useMemo(
+    () => new Map(assignments.map((item) => [Number(item.id), item.title])),
+    [assignments]
+  );
   const [hashInput, setHashInput] = useState("");
   const [file, setFile] = useState(null);
   const [source, setSource] = useState(null); // "file" | "hash"，决定结果区文案
@@ -226,7 +225,7 @@ export default function Verify({ readContract, assignments, submissions, notify 
               </div>
               <div>
                 <span>所属成果任务</span>
-                <strong>{assignmentTitle(assignments, firstRecord.assignmentId)}</strong>
+                <strong>{assignmentTitleMap.get(Number(firstRecord.assignmentId)) || `成果任务 #${firstRecord.assignmentId}`}</strong>
               </div>
               <div>
                 <span>首次提交者</span>

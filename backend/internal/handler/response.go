@@ -2,9 +2,15 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+)
+
+const (
+	defaultMaxJSONBytes int64 = 1 << 20  // 1 MiB
+	largeMaxJSONBytes   int64 = 16 << 20 // 16 MiB（批次大清单确认等）
 )
 
 func jsonMarshal(value interface{}) (string, error) {
@@ -43,7 +49,19 @@ func fail(c *gin.Context, status, code int, message string) {
 }
 
 func bindJSON(c *gin.Context, target interface{}) bool {
+	return bindJSONWithLimit(c, target, defaultMaxJSONBytes)
+}
+
+func bindJSONWithLimit(c *gin.Context, target interface{}, maxBytes int64) bool {
+	if maxBytes > 0 && c.Request != nil && c.Request.Body != nil {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
+	}
 	if err := c.ShouldBindJSON(target); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			fail(c, http.StatusRequestEntityTooLarge, 41301, "请求体过大")
+			return false
+		}
 		fail(c, http.StatusBadRequest, 40001, "请求参数不正确: "+err.Error())
 		return false
 	}

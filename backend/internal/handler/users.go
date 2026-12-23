@@ -15,7 +15,7 @@ import (
 
 func (s *Server) listUsers(c *gin.Context) {
 	page, pageSize := pagination(c)
-	query := s.db.Model(&model.User{})
+	query := s.readDB.Model(&model.User{})
 
 	if role := strings.TrimSpace(c.Query("role")); role != "" {
 		query = query.Where("role = ?", role)
@@ -56,13 +56,13 @@ func (s *Server) getUser(c *gin.Context) {
 	}
 
 	var user model.User
-	if err := s.db.First(&user, userID).Error; err != nil {
+	if err := s.readDB.First(&user, userID).Error; err != nil {
 		fail(c, http.StatusNotFound, 40401, "用户不存在")
 		return
 	}
 
 	var submissions int64
-	_ = s.db.Model(&model.Submission{}).Where("user_id = ?", user.ID).Count(&submissions).Error
+	_ = s.readDB.Model(&model.Submission{}).Where("user_id = ?", user.ID).Count(&submissions).Error
 
 	respondOK(c, gin.H{
 		"user":        user,

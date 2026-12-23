@@ -1,37 +1,47 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"chainproof/backend/internal/model"
 )
 
 func (s *Server) statsOverview(c *gin.Context) {
-	var assignments, submissions, batches, duplicates int64
-	s.db.Model(&model.Assignment{}).Count(&assignments)
-	s.db.Model(&model.Submission{}).Count(&submissions)
-	s.db.Model(&model.Batch{}).Count(&batches)
-	s.db.Model(&model.Submission{}).Where("duplicate = ?", true).Count(&duplicates)
+	var assignments, batches int64
+	var subAgg struct {
+		Total      int64
+		Duplicates int64
+	}
+	s.readDB.Model(&model.Assignment{}).Count(&assignments)
+	s.readDB.Model(&model.Submission{}).
+		Select("COUNT(*) AS total, COALESCE(SUM(CASE WHEN duplicate = 1 THEN 1 ELSE 0 END), 0) AS duplicates").
+		Scan(&subAgg)
+	s.readDB.Model(&model.Batch{}).Count(&batches)
 
 	payload := gin.H{
 		"assignments": assignments,
-		"submissions": submissions,
+		"submissions": subAgg.Total,
 		"batches":     batches,
-		"duplicates":  duplicates,
+		"duplicates":  subAgg.Duplicates,
 	}
 
 	if s.chain != nil {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 		defer cancel()
-		if chainStats, err := s.chain.Stats(ctx); err == nil {
+		if chainStats, err := s.chainCache.Stats(ctx, s.chain); err == nil {
 			payload["chain"] = chainStats
 		} else {
 			payload["chainError"] = err.Error()
@@ -49,21 +59,26 @@ func (s *Server) assignmentStats(c *gin.Context) {
 	}
 
 	var assignment model.Assignment
-	if err := s.db.First(&assignment, id).Error; err != nil {
+	if err := s.readDB.First(&assignment, id).Error; err != nil {
 		fail(c, http.StatusNotFound, 40401, "成果任务不存在")
 		return
 	}
 
-	var total, late, duplicate int64
-	s.db.Model(&model.Submission{}).Where("assignment_id = ?", id).Count(&total)
-	s.db.Model(&model.Submission{}).Where("assignment_id = ? AND late = ?", id, true).Count(&late)
-	s.db.Model(&model.Submission{}).Where("assignment_id = ? AND duplicate = ?", id, true).Count(&duplicate)
+	var agg struct {
+		Total     int64
+		Late      int64
+		Duplicate int64
+	}
+	s.readDB.Model(&model.Submission{}).
+		Select("COUNT(*) AS total, COALESCE(SUM(CASE WHEN late = 1 THEN 1 ELSE 0 END), 0) AS late, COALESCE(SUM(CASE WHEN duplicate = 1 THEN 1 ELSE 0 END), 0) AS duplicate").
+		Where("assignment_id = ?", id).
+		Scan(&agg)
 
 	respondOK(c, gin.H{
 		"assignment":  assignment,
-		"submissions": total,
-		"late":        late,
-		"duplicate":   duplicate,
+		"submissions": agg.Total,
+		"late":        agg.Late,
+		"duplicate":   agg.Duplicate,
 	})
 }
 
@@ -81,21 +96,26 @@ func (s *Server) studentStats(c *gin.Context) {
 	}
 
 	var target model.User
-	if err := s.db.First(&target, id).Error; err != nil {
+	if err := s.readDB.First(&target, id).Error; err != nil {
 		fail(c, http.StatusNotFound, 40401, "用户不存在")
 		return
 	}
 
-	var total, late, duplicate int64
-	s.db.Model(&model.Submission{}).Where("user_id = ?", id).Count(&total)
-	s.db.Model(&model.Submission{}).Where("user_id = ? AND late = ?", id, true).Count(&late)
-	s.db.Model(&model.Submission{}).Where("user_id = ? AND duplicate = ?", id, true).Count(&duplicate)
+	var agg struct {
+		Total     int64
+		Late      int64
+		Duplicate int64
+	}
+	s.readDB.Model(&model.Submission{}).
+		Select("COUNT(*) AS total, COALESCE(SUM(CASE WHEN late = 1 THEN 1 ELSE 0 END), 0) AS late, COALESCE(SUM(CASE WHEN duplicate = 1 THEN 1 ELSE 0 END), 0) AS duplicate").
+		Where("user_id = ?", id).
+		Scan(&agg)
 
 	respondOK(c, gin.H{
 		"user":        target,
-		"submissions": total,
-		"late":        late,
-		"duplicate":   duplicate,
+		"submissions": agg.Total,
+		"late":        agg.Late,
+		"duplicate":   agg.Duplicate,
 	})
 }
 
@@ -105,7 +125,7 @@ func sqliteUTCString(value time.Time) string {
 }
 
 func (s *Server) exportReport(c *gin.Context) {
-	query := s.db.Model(&model.Submission{})
+	query := s.readDB.Model(&model.Submission{})
 
 	if assignmentID := strings.TrimSpace(c.Query("assignmentId")); assignmentID != "" {
 		query = query.Where("assignment_id = ?", assignmentID)
@@ -132,8 +152,102 @@ func (s *Server) exportReport(c *gin.Context) {
 		query = query.Where("datetime(block_time) <= datetime(?)", sqliteUTCString(parsed))
 	}
 
-	var submissions []model.Submission
-	if err := query.Order("chain_submission_id ASC").Find(&submissions).Error; err != nil {
+	// 使用游标分批短查询 + 内存溢写临时文件缓冲：
+	// 1. 每批 500 行查完立刻归还 readDB 连接池，慢速下载不会占满连接池拖死 authRequired；
+	// 2. 全部数据查询并格式化成功前不写 200 响应头，任意批次失败直接返回 500 且不记成功审计。
+	const (
+		exportBatchSize  = 500
+		exportSpillLimit = 1 << 20 // 1 MiB 以上溢写到系统临时文件，限制内存峰值
+	)
+
+	var (
+		memBuf    bytes.Buffer
+		spillFile *os.File
+		dst       io.Writer = &memBuf
+	)
+	defer func() {
+		if spillFile != nil {
+			name := spillFile.Name()
+			_ = spillFile.Close()
+			_ = os.Remove(name)
+		}
+	}()
+
+	_, _ = dst.Write([]byte{0xEF, 0xBB, 0xBF})
+	writer := csv.NewWriter(dst)
+	if err := writer.Write([]string{
+		"chainSubmissionId", "assignmentId", "fileName", "fileHash", "submitter",
+		"blockTime", "late", "duplicate", "txHash",
+	}); err != nil {
+		fail(c, http.StatusInternalServerError, 50001, "导出数据失败")
+		return
+	}
+
+	var lastID uint64
+	count := 0
+	for {
+		var batch []model.Submission
+		batchQuery := query.Session(&gorm.Session{})
+		if lastID > 0 {
+			batchQuery = batchQuery.Where("chain_submission_id > ?", lastID)
+		}
+		if err := batchQuery.Order("chain_submission_id ASC").Limit(exportBatchSize).Find(&batch).Error; err != nil {
+			fail(c, http.StatusInternalServerError, 50001, "导出数据失败")
+			return
+		}
+		if len(batch) == 0 {
+			break
+		}
+
+		for _, submission := range batch {
+			if err := writer.Write([]string{
+				strconv.FormatUint(submission.ChainSubmissionID, 10),
+				strconv.FormatUint(uint64(submission.AssignmentID), 10),
+				csvCell(submission.FileName),
+				csvCell(submission.FileHash),
+				csvCell(submission.Submitter),
+				submission.BlockTime.Format(time.RFC3339),
+				strconv.FormatBool(submission.Late),
+				strconv.FormatBool(submission.Duplicate),
+				csvCell(submission.TxHash),
+			}); err != nil {
+				fail(c, http.StatusInternalServerError, 50001, "导出数据失败")
+				return
+			}
+			count++
+		}
+		writer.Flush()
+		if err := writer.Error(); err != nil {
+			fail(c, http.StatusInternalServerError, 50001, "导出数据失败")
+			return
+		}
+
+		if spillFile == nil && memBuf.Len() > exportSpillLimit {
+			tmp, tmpErr := os.CreateTemp("", "chainproof-export-*.csv")
+			if tmpErr != nil {
+				fail(c, http.StatusInternalServerError, 50001, "导出数据失败")
+				return
+			}
+			if _, wErr := tmp.Write(memBuf.Bytes()); wErr != nil {
+				_ = tmp.Close()
+				_ = os.Remove(tmp.Name())
+				fail(c, http.StatusInternalServerError, 50001, "导出数据失败")
+				return
+			}
+			memBuf.Reset()
+			spillFile = tmp
+			dst = spillFile
+			writer = csv.NewWriter(dst)
+		}
+
+		lastID = batch[len(batch)-1].ChainSubmissionID
+		if len(batch) < exportBatchSize {
+			break
+		}
+	}
+
+	writer.Flush()
+	if err := writer.Error(); err != nil {
 		fail(c, http.StatusInternalServerError, 50001, "导出数据失败")
 		return
 	}
@@ -142,29 +256,24 @@ func (s *Server) exportReport(c *gin.Context) {
 	c.Header("Content-Type", "text/csv; charset=utf-8")
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
 	c.Writer.WriteHeader(http.StatusOK)
-	_, _ = c.Writer.Write([]byte{0xEF, 0xBB, 0xBF})
 
-	writer := csv.NewWriter(c.Writer)
-	_ = writer.Write([]string{
-		"chainSubmissionId", "assignmentId", "fileName", "fileHash", "submitter",
-		"blockTime", "late", "duplicate", "txHash",
-	})
-	for _, submission := range submissions {
-		_ = writer.Write([]string{
-			strconv.FormatUint(submission.ChainSubmissionID, 10),
-			strconv.FormatUint(uint64(submission.AssignmentID), 10),
-			csvCell(submission.FileName),
-			csvCell(submission.FileHash),
-			csvCell(submission.Submitter),
-			submission.BlockTime.Format(time.RFC3339),
-			strconv.FormatBool(submission.Late),
-			strconv.FormatBool(submission.Duplicate),
-			csvCell(submission.TxHash),
-		})
+	if spillFile != nil {
+		if _, err := spillFile.Seek(0, io.SeekStart); err != nil {
+			log.Printf("export csv seek temp file failed: %v", err)
+			return
+		}
+		if _, err := io.Copy(c.Writer, spillFile); err != nil {
+			log.Printf("export csv stream temp file failed: %v", err)
+			return
+		}
+	} else {
+		if _, err := c.Writer.Write(memBuf.Bytes()); err != nil {
+			log.Printf("export csv write response failed: %v", err)
+			return
+		}
 	}
-	writer.Flush()
 
-	s.audit(c, "report.export", "submission", "all", gin.H{"count": len(submissions)})
+	s.audit(c, "report.export", "submission", "all", gin.H{"count": count})
 }
 
 // csvCell 防止表格软件把用户可控字段当作公式执行。
@@ -181,8 +290,10 @@ func csvCell(value string) string {
 }
 
 func (s *Server) listAuditLogs(c *gin.Context) {
+	s.FlushAudit(c.Request.Context())
+
 	page, pageSize := pagination(c)
-	query := s.db.Model(&model.AuditLog{})
+	query := s.readDB.Model(&model.AuditLog{})
 	if action := strings.TrimSpace(c.Query("action")); action != "" {
 		query = query.Where("action = ?", action)
 	}

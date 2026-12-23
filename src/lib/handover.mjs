@@ -22,6 +22,29 @@ export function pdfHash(bytes) {
   return sha256(bytes);
 }
 
+// 优先使用原生异步 Web Crypto（浏览器安全上下文与 Node 18+ 均内置硬件加速），
+// 在非安全 HTTP 上下文自动回退同步 ethers.sha256，不静态导入 node:crypto 保障浏览器打包兼容。
+export async function pdfHashAsync(bytes) {
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle && typeof subtle.digest === 'function' && bytes instanceof Uint8Array) {
+    try {
+      const view = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+        ? bytes
+        : bytes.subarray(0, bytes.byteLength);
+      const digest = await subtle.digest('SHA-256', view);
+      const out = new Uint8Array(digest);
+      let hex = '0x';
+      for (let i = 0; i < out.length; i += 1) {
+        hex += out[i].toString(16).padStart(2, '0');
+      }
+      return hex;
+    } catch {
+      // 回退到同步实现
+    }
+  }
+  return pdfHash(bytes);
+}
+
 function normalizeText(text) {
   if (/[\uD800-\uDFFF]/u.test(text)) {
     throw new Error('Handover metadata must contain valid Unicode');
@@ -95,16 +118,33 @@ function verifiedSignatureHash(digest, value, expectedAddress) {
   return keccak256(value);
 }
 
-export function verifyVersion(domain, message, senderSignature, receiverSignature = null) {
+export function verifyDeliverySignature(domain, message, senderSignature) {
   const delivery = deliveryDigest(domain, message);
   const receipt = receiptDigest(domain, delivery);
   const senderHash = verifiedSignatureHash(delivery, senderSignature, message.sender);
+  return { deliveryDigest: delivery, receiptDigest: receipt, senderHash };
+}
+
+export function finalizeVersionProof(deliveryState, message, receiverSignature = null) {
   const hasReceipt = receiverSignature !== null;
-  const receiverHash = hasReceipt ? verifiedSignatureHash(receipt, receiverSignature, message.receiver) : ZeroHash;
+  const receiverHash = hasReceipt
+    ? verifiedSignatureHash(deliveryState.receiptDigest, receiverSignature, message.receiver)
+    : ZeroHash;
   const commitment = keccak256(abi.encode(
-    ['bytes32', 'bytes32', 'bool', 'bytes32'], [delivery, senderHash, hasReceipt, receiverHash],
+    ['bytes32', 'bytes32', 'bool', 'bytes32'],
+    [deliveryState.deliveryDigest, deliveryState.senderHash, hasReceipt, receiverHash],
   ));
-  return { deliveryDigest: delivery, receiptDigest: receipt, commitment, leaf: keccak256(commitment) };
+  return {
+    deliveryDigest: deliveryState.deliveryDigest,
+    receiptDigest: deliveryState.receiptDigest,
+    commitment,
+    leaf: keccak256(commitment),
+  };
+}
+
+export function verifyVersion(domain, message, senderSignature, receiverSignature = null) {
+  const deliveryState = verifyDeliverySignature(domain, message, senderSignature);
+  return finalizeVersionProof(deliveryState, message, receiverSignature);
 }
 
 export function proofRoot(leaf, proof) {

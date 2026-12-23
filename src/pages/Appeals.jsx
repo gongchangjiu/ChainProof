@@ -9,17 +9,10 @@ import {
   markNotificationRead,
   resolveAppeal
 } from "../lib/api";
+import { formatDateTime } from "../lib/format";
 
 function formatTime(value) {
-  if (!value) return "—";
-  return new Date(value).toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  });
+  return formatDateTime(value);
 }
 
 function statusMeta(status) {

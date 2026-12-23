@@ -1,10 +1,15 @@
 import { BrowserProvider, Contract, JsonRpcProvider } from "ethers";
 import deployment from "../deployment.json";
+import { SUBMISSION_REGISTRY_ABI } from "./submission-abi";
 
 export const EXPECTED_CHAIN_ID = Number(deployment.chainId || 31337);
 export const RPC_URL = deployment.rpcUrl || "http://127.0.0.1:8545";
 export const CONTRACT_ADDRESS = deployment.address || "";
-export const CONTRACT_ABI = deployment.abi || [];
+export const CONTRACT_ABI =
+  Array.isArray(deployment.abi) && deployment.abi.length > 0
+    ? deployment.abi
+    : SUBMISSION_REGISTRY_ABI;
+export const DEPLOYMENT_BLOCK = Number(deployment.deploymentBlock || 0);
 export const CHAIN_NAME =
   deployment.chainName ||
   (deployment.network === "localhost" ? "Hardhat Local" : deployment.network || "留证链");

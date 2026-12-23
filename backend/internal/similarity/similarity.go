@@ -1,7 +1,10 @@
 package similarity
 
 import (
+	"bufio"
+	"io"
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -17,11 +20,21 @@ type Provider interface {
 	Compare(textA, textB string) Result
 }
 
+// ReaderProvider 为可选流式查重接口，避免把数十 MB 文本文件一次性读入内存。
+type ReaderProvider interface {
+	Provider
+	CompareReaders(rA, rB io.Reader) (Result, error)
+}
+
 type ShingleProvider struct{}
 
 func (ShingleProvider) Name() string { return "shingle-jaccard-v1" }
 
 func (ShingleProvider) Compare(textA, textB string) Result { return Compare(textA, textB) }
+
+func (ShingleProvider) CompareReaders(rA, rB io.Reader) (Result, error) {
+	return CompareReaders(rA, rB)
+}
 
 var DefaultProvider Provider = ShingleProvider{}
 
@@ -33,6 +46,12 @@ type Result struct {
 	CharCountB    int     `json:"charCountB"`
 	ShingleCountA int     `json:"shingleCountA"`
 	ShingleCountB int     `json:"shingleCountB"`
+}
+
+// shingleKey 使用带长度的定长值类型，既避免每次建集合的短字符串堆分配，又消除 len<=5 含零值的碰撞。
+type shingleKey struct {
+	n uint8
+	r [shingleSize]rune
 }
 
 func IsTextFile(fileName, mimeType string) bool {
@@ -59,38 +78,80 @@ func IsTextFile(fileName, mimeType string) bool {
 	}
 }
 
-func normalize(text string) []rune {
-	result := make([]rune, 0, len(text))
-	for _, r := range []rune(strings.ToLower(text)) {
-		if unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r) {
-			continue
-		}
-		result = append(result, r)
-		if len(result) >= maxRunes {
-			break
-		}
-	}
-	return result
+func isIgnoredRune(r rune) bool {
+	return unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r)
 }
 
-func shingles(runes []rune) map[string]struct{} {
-	set := make(map[string]struct{})
+func normalizeString(text string) ([]rune, bool) {
+	capHint := len(text)
+	if capHint > maxRunes {
+		capHint = maxRunes
+	}
+	result := make([]rune, 0, capHint)
+	for _, r := range text {
+		r = unicode.ToLower(r)
+		if isIgnoredRune(r) {
+			continue
+		}
+		if len(result) >= maxRunes {
+			return result, true
+		}
+		result = append(result, r)
+	}
+	return result, false
+}
+
+func normalizeReader(r io.Reader) ([]rune, bool, error) {
+	br := bufio.NewReaderSize(r, 32*1024)
+	result := make([]rune, 0, 1024)
+	for {
+		ch, _, err := br.ReadRune()
+		if err != nil {
+			if err == io.EOF {
+				return result, false, nil
+			}
+			return nil, false, err
+		}
+		ch = unicode.ToLower(ch)
+		if isIgnoredRune(ch) {
+			continue
+		}
+		if len(result) >= maxRunes {
+			return result, true, nil
+		}
+		result = append(result, ch)
+	}
+}
+
+func shingles(runes []rune) map[shingleKey]struct{} {
 	if len(runes) == 0 {
-		return set
+		return make(map[shingleKey]struct{})
 	}
 	if len(runes) <= shingleSize {
-		set[string(runes)] = struct{}{}
+		set := make(map[shingleKey]struct{}, 1)
+		var key shingleKey
+		key.n = uint8(len(runes))
+		copy(key.r[:], runes)
+		set[key] = struct{}{}
 		return set
 	}
-	for i := 0; i <= len(runes)-shingleSize; i++ {
-		set[string(runes[i:i+shingleSize])] = struct{}{}
+
+	count := len(runes) - shingleSize + 1
+	initCap := count
+	if initCap > 16384 {
+		initCap = 16384
+	}
+	set := make(map[shingleKey]struct{}, initCap)
+	var key shingleKey
+	key.n = shingleSize
+	for i := 0; i < count; i++ {
+		key.r = [shingleSize]rune{runes[i], runes[i+1], runes[i+2], runes[i+3], runes[i+4]}
+		set[key] = struct{}{}
 	}
 	return set
 }
 
-func Compare(textA, textB string) Result {
-	normalizedA := normalize(textA)
-	normalizedB := normalize(textB)
+func compareNormalized(normalizedA []rune, truncatedA bool, normalizedB []rune, truncatedB bool) Result {
 	setA := shingles(normalizedA)
 	setB := shingles(normalizedB)
 
@@ -123,12 +184,30 @@ func Compare(textA, textB string) Result {
 	return Result{
 		Jaccard:       roundPercent(jaccard),
 		Containment:   roundPercent(containment),
-		Identical:     string(normalizedA) == string(normalizedB) && len(normalizedA) > 0,
+		Identical:     !truncatedA && !truncatedB && len(normalizedA) > 0 && slices.Equal(normalizedA, normalizedB),
 		CharCountA:    len(normalizedA),
 		CharCountB:    len(normalizedB),
 		ShingleCountA: len(setA),
 		ShingleCountB: len(setB),
 	}
+}
+
+func Compare(textA, textB string) Result {
+	normalizedA, truncatedA := normalizeString(textA)
+	normalizedB, truncatedB := normalizeString(textB)
+	return compareNormalized(normalizedA, truncatedA, normalizedB, truncatedB)
+}
+
+func CompareReaders(rA, rB io.Reader) (Result, error) {
+	normalizedA, truncatedA, err := normalizeReader(rA)
+	if err != nil {
+		return Result{}, err
+	}
+	normalizedB, truncatedB, err := normalizeReader(rB)
+	if err != nil {
+		return Result{}, err
+	}
+	return compareNormalized(normalizedA, truncatedA, normalizedB, truncatedB), nil
 }
 
 func roundPercent(value float64) float64 {

@@ -28,6 +28,7 @@ const TEXT_EXTENSIONS = new Set([
 
 const MAX_CHARS = 300000;
 const SHINGLE_SIZE = 5;
+const IGNORED_CHAR_RE = /^[\s\p{P}\p{S}]$/u;
 
 export function isTextFile(file) {
   if (!file) return false;
@@ -36,24 +37,32 @@ export function isTextFile(file) {
   return TEXT_EXTENSIONS.has(extension);
 }
 
+// 逐 Unicode 码点流式过滤并在达到 MAX_CHARS 后立即停止，避免大文本先执行全量 Unicode 正则替换。
 function normalize(text) {
-  return text
-    .toLowerCase()
-    .replace(/[\s\p{P}\p{S}]+/gu, "")
-    .slice(0, MAX_CHARS);
+  const chars = [];
+  let truncated = false;
+  for (const ch of text) {
+    if (IGNORED_CHAR_RE.test(ch)) continue;
+    if (chars.length >= MAX_CHARS) {
+      truncated = true;
+      break;
+    }
+    chars.push(ch.toLowerCase());
+  }
+  return { text: chars.join(""), chars, charCount: chars.length, truncated };
 }
 
-function toShingles(text) {
+function toShingles(chars) {
   const set = new Set();
 
-  if (!text) return set;
-  if (text.length <= SHINGLE_SIZE) {
-    set.add(text);
+  if (!chars || chars.length === 0) return set;
+  if (chars.length <= SHINGLE_SIZE) {
+    set.add(chars.join(""));
     return set;
   }
 
-  for (let i = 0; i <= text.length - SHINGLE_SIZE; i += 1) {
-    set.add(text.slice(i, i + SHINGLE_SIZE));
+  for (let i = 0; i <= chars.length - SHINGLE_SIZE; i += 1) {
+    set.add(chars.slice(i, i + SHINGLE_SIZE).join(""));
   }
 
   return set;
@@ -70,10 +79,10 @@ function intersectionSize(setA, setB) {
 
 export async function compareTextFiles(fileA, fileB) {
   const [rawA, rawB] = await Promise.all([fileA.text(), fileB.text()]);
-  const normalizedA = normalize(rawA);
-  const normalizedB = normalize(rawB);
-  const setA = toShingles(normalizedA);
-  const setB = toShingles(normalizedB);
+  const normA = normalize(rawA);
+  const normB = normalize(rawB);
+  const setA = toShingles(normA.chars);
+  const setB = toShingles(normB.chars);
 
   const intersection = intersectionSize(setA, setB);
   const union = setA.size + setB.size - intersection;
@@ -86,9 +95,9 @@ export async function compareTextFiles(fileA, fileB) {
   return {
     jaccard: Math.round(jaccard * 1000) / 10,
     containment: Math.round(containment * 1000) / 10,
-    identical: normalizedA === normalizedB && normalizedA.length > 0,
-    charCountA: normalizedA.length,
-    charCountB: normalizedB.length,
+    identical: !normA.truncated && !normB.truncated && normA.text === normB.text && normA.charCount > 0,
+    charCountA: normA.charCount,
+    charCountB: normB.charCount,
     shingleCountA: setA.size,
     shingleCountB: setB.size
   };

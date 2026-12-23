@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { BrowserProvider, Contract, isHexString, toQuantity } from "ethers";
 import Icon from "../components/Icon";
 import { Badge, EmptyState, Field, Spinner } from "../components/ui";
-import { apiDownload, apiRequest, apiUpload, ensureApiLogin } from "../lib/api";
+import { apiDownload, apiRequest, apiUpload, ensureApiLogin, withApiAuth } from "../lib/api";
 import { shortAddress, shortHash } from "../lib/format";
 import { findAnchoredTransaction, inspectAnchorTransaction, sameHex } from "../lib/handover-recovery.mjs";
 import { deliveryDigest, metadataHash } from "../lib/handover.mjs";
@@ -218,9 +218,7 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
     setLoadError("");
     async function load() {
       try {
-        await ensureApiLogin(wallet);
-        if (cancelled) return;
-        const result = await apiRequest("/handover");
+        const result = await withApiAuth(wallet, () => apiRequest("/handover"));
         if (!cancelled) setData(result);
       } catch (loadFailure) {
         if (cancelled) return;
@@ -311,7 +309,15 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
   function upload(form, reset, draftVersion) {
     run(draftVersion ? "替换草稿" : "上传 PDF", async () => {
       if (!draftVersion && v1) form.set("workId", v1.delivery.workId);
-      await apiUpload(draftVersion ? versionPath(draftVersion, "replace") : "/handover/versions", form);
+      const entries = Array.from(form.entries());
+      const endpoint = draftVersion ? versionPath(draftVersion, "replace") : "/handover/versions";
+      await withApiAuth(wallet, () => {
+        const payload = new FormData();
+        for (const [key, value] of entries) {
+          payload.append(key, value);
+        }
+        return apiUpload(endpoint, payload);
+      });
       if (!active.current) return;
       reset();
       reload();
@@ -332,7 +338,7 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
         ? await signer.signTypedData(domain, DELIVERY_TYPES, delivery)
         : await signer.signTypedData(domain, RECEIPT_TYPES, { deliveryDigest: digest });
       if (!active.current) return;
-      await apiRequest(versionPath(version, action), { method: "POST", body: { signature } });
+      await withApiAuth(wallet, () => apiRequest(versionPath(version, action), { method: "POST", body: { signature } }));
       if (!active.current) return;
       reload();
       notify(action === "delivery" ? "交付签名已保存。" : "签收签名已保存。");
@@ -341,7 +347,7 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
 
   function download(version, action) {
     run(action === "file" ? "下载 PDF" : "导出凭证", async () => {
-      const { blob, filename } = await apiDownload(versionPath(version, action));
+      const { blob, filename } = await withApiAuth(wallet, () => apiDownload(versionPath(version, action)));
       if (!active.current) return;
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -370,10 +376,10 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
   async function confirmBatch(target, hash) {
     if (!active.current) return;
     if (!isHexString(hash, 32)) throw new Error("请输入完整的 32 字节交易哈希。");
-    await apiRequest(`/handover/batches/${encodeURIComponent(target.batchId)}/confirm`, {
+    await withApiAuth(wallet, () => apiRequest(`/handover/batches/${encodeURIComponent(target.batchId)}/confirm`, {
       method: "POST",
       body: { txHash: hash }
-    });
+    }));
     if (!active.current) return;
     setManualHash("");
     reload();
@@ -383,14 +389,17 @@ export default function Handover({ wallet, onConnect, onWalletRefresh, notify })
   function anchorBatch() {
     run("锚定批次", async () => {
       await requireNetwork();
+      if (!active.current) return;
       const contract = new Contract(domain.verifyingContract, data.abi, signer);
-      const target = batch || await apiRequest("/handover/batches", {
+      const target = batch || await withApiAuth(wallet, () => apiRequest("/handover/batches", {
         method: "POST",
         body: { versionIds: [v1.id, v2.id] }
-      });
+      }));
+      if (!active.current) return;
       setPreparedBatch(target);
       const storageKey = txStorageKey(data, target);
       const anchoredHash = await findAnchoredTransaction(contract, target, data);
+      if (!active.current) return;
       if (anchoredHash) {
         rememberHash(target, anchoredHash);
         await confirmBatch(target, anchoredHash);

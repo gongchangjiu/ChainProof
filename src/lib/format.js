@@ -1,3 +1,28 @@
+const DATE_TIME_SEC_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false
+});
+
+const DATE_TIME_MIN_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false
+});
+
+const DATE_ONLY_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit"
+});
+
 export function shortAddress(address, head = 6, tail = 4) {
   if (!address) return "—";
   if (address.length <= head + tail + 2) return address;
@@ -22,24 +47,23 @@ export function safeExternalUrl(value) {
 export function formatTime(timestamp) {
   if (!timestamp) return "—";
   const date = new Date(Number(timestamp) * 1000);
-  return date.toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false
-  });
+  if (Number.isNaN(date.getTime())) return "—";
+  return DATE_TIME_SEC_FORMATTER.format(date);
+}
+
+// 格式化 ISO 时间字符串或 Date 对象（复用模块级单例，避免表格逐行构造 Intl 对象）。
+export function formatDateTime(value, { withSeconds = false } = {}) {
+  if (!value) return "—";
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return withSeconds ? DATE_TIME_SEC_FORMATTER.format(date) : DATE_TIME_MIN_FORMATTER.format(date);
 }
 
 export function formatDate(timestamp) {
   if (!timestamp) return "—";
-  return new Date(Number(timestamp) * 1000).toLocaleDateString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  });
+  const date = new Date(Number(timestamp) * 1000);
+  if (Number.isNaN(date.getTime())) return "—";
+  return DATE_ONLY_FORMATTER.format(date);
 }
 
 export function timeAgo(timestamp) {

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import Icon from "../components/Icon";
 import { Badge, CopyButton, Spinner } from "../components/ui";
-import { compareSimilarityOnServer, uploadFileToServer } from "../lib/api";
+import { compareSimilarityOnServer, deleteServerFile, uploadFileToServer } from "../lib/api";
 import { normalizeSubmission } from "../lib/chain";
 import { formatBytes, formatTime, shortAddress, shortHash } from "../lib/format";
 import { sha256File } from "../lib/hash";
@@ -41,12 +41,14 @@ export default function Similarity({ readContract, wallet, notify }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const hashRequestsRef = useRef({ A: 0, B: 0 });
+  const hashPromisesRef = useRef({ A: null, B: null });
 
   async function selectFile(side, file) {
     if (!file || comparing) return;
 
     const requestId = hashRequestsRef.current[side] + 1;
     hashRequestsRef.current[side] = requestId;
+    hashPromisesRef.current[side] = null;
 
     setError("");
     setResult(null);
@@ -71,8 +73,10 @@ export default function Similarity({ readContract, wallet, notify }) {
       setHashB("");
     }
 
+    const hashTask = sha256File(file);
+    hashPromisesRef.current[side] = hashTask;
     try {
-      const digest = await sha256File(file);
+      const digest = await hashTask;
       if (requestId !== hashRequestsRef.current[side]) return;
       if (side === "A") {
         setHashA(digest);
@@ -80,6 +84,9 @@ export default function Similarity({ readContract, wallet, notify }) {
         setHashB(digest);
       }
     } catch (hashError) {
+      if (hashPromisesRef.current[side] === hashTask) {
+        hashPromisesRef.current[side] = null;
+      }
       if (requestId === hashRequestsRef.current[side]) {
         setError(hashError?.message || "计算文件哈希失败");
       }
@@ -105,14 +112,30 @@ export default function Similarity({ readContract, wallet, notify }) {
 
     setComparing(true);
     try {
-      const [digestA, digestB] = await Promise.all([sha256File(fileA), sha256File(fileB)]);
+      // 复用已计算或正在计算中的哈希任务，避免重复读取大文件算 SHA-256。
+      const [digestA, digestB] = await Promise.all([
+        hashA || hashPromisesRef.current.A || sha256File(fileA),
+        hashB || hashPromisesRef.current.B || sha256File(fileB)
+      ]);
       setHashA(digestA);
       setHashB(digestB);
 
       if (useServer) {
-        const uploadA = await uploadFileToServer(wallet, fileA, digestA);
-        const uploadB = await uploadFileToServer(wallet, fileB, digestB);
-        const server = await compareSimilarityOnServer(wallet, uploadA.fileId, uploadB.fileId);
+        const [resA, resB] = await Promise.allSettled([
+          uploadFileToServer(wallet, fileA, digestA),
+          uploadFileToServer(wallet, fileB, digestB)
+        ]);
+        if (resA.status === "rejected" || resB.status === "rejected") {
+          // 其一上传失败时尽力清理已上传成功的另一份文件，避免遗留垃圾归档。
+          if (resA.status === "fulfilled" && resA.value?.fileId) {
+            deleteServerFile(wallet, resA.value.fileId).catch(() => {});
+          }
+          if (resB.status === "fulfilled" && resB.value?.fileId) {
+            deleteServerFile(wallet, resB.value.fileId).catch(() => {});
+          }
+          throw resA.status === "rejected" ? resA.reason : resB.reason;
+        }
+        const server = await compareSimilarityOnServer(wallet, resA.value.fileId, resB.value.fileId);
 
         setResult({
           jaccard: server.jaccard,
@@ -325,7 +348,7 @@ export default function Similarity({ readContract, wallet, notify }) {
 
             <div className="score-details">
               <div className="score-bar">
-                <span style={{ width: `${Math.min(100, result.jaccard)}%` }} />
+                <span style={{ transform: `scaleX(${Math.min(1, Math.max(0, result.jaccard / 100))})` }} />
               </div>
               <div className="metric-grid">
                 <div>

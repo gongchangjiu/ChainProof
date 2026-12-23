@@ -22,12 +22,12 @@ type User struct {
 // AuthNonce 用于钱包签名登录的一次性 nonce。
 type AuthNonce struct {
 	ID        uint       `gorm:"primaryKey" json:"id"`
-	Address   string     `gorm:"size:42;index;not null" json:"address"`
+	Address   string     `gorm:"size:42;index;index:idx_auth_nonces_addr_exp,priority:1;not null" json:"address"`
 	Nonce     string     `gorm:"size:64;uniqueIndex;not null" json:"nonce"`
 	Message   string     `gorm:"type:text;not null" json:"message"`
-	ExpiresAt time.Time  `gorm:"index;not null" json:"expiresAt"`
-	UsedAt    *time.Time `json:"usedAt,omitempty"`
-	CreatedAt time.Time  `json:"createdAt"`
+	ExpiresAt time.Time  `gorm:"index;index:idx_auth_nonces_addr_exp,priority:3;not null" json:"expiresAt"`
+	UsedAt    *time.Time `gorm:"index:idx_auth_nonces_addr_exp,priority:2" json:"usedAt,omitempty"`
+	CreatedAt time.Time  `gorm:"index:idx_auth_nonces_addr_exp,priority:4" json:"createdAt"`
 }
 
 type Course struct {
@@ -45,7 +45,7 @@ type Assignment struct {
 	CourseID          uint       `gorm:"index" json:"courseId"`
 	ChainAssignmentID uint64     `gorm:"uniqueIndex;not null" json:"chainAssignmentId"`
 	Title             string     `gorm:"size:255;not null" json:"title"`
-	Course            string     `gorm:"size:255" json:"course,omitempty"`
+	Course            string     `gorm:"size:255;index" json:"course,omitempty"`
 	Creator           string     `gorm:"size:42" json:"creator,omitempty"`
 	Description       string     `gorm:"type:text" json:"description,omitempty"`
 	Deadline          *time.Time `json:"deadline,omitempty"`
@@ -70,20 +70,20 @@ func (FileAsset) TableName() string { return "files" }
 
 type Submission struct {
 	ID                uint      `gorm:"primaryKey" json:"id"`
-	ChainSubmissionID uint64    `gorm:"uniqueIndex;not null" json:"chainSubmissionId"`
+	ChainSubmissionID uint64    `gorm:"uniqueIndex;index:idx_submissions_assign_chain,priority:2;index:idx_submissions_user_chain,priority:2;index:idx_submissions_hash_chain,priority:2;not null" json:"chainSubmissionId"`
 	ChainAssignmentID uint64    `gorm:"index" json:"chainAssignmentId"`
-	AssignmentID      uint      `gorm:"index" json:"assignmentId"`
-	UserID            uint      `gorm:"index" json:"userId"`
+	AssignmentID      uint      `gorm:"index;index:idx_submissions_assign_chain,priority:1" json:"assignmentId"`
+	UserID            uint      `gorm:"index;index:idx_submissions_user_chain,priority:1" json:"userId"`
 	Submitter         string    `gorm:"size:42" json:"submitter"`
 	FileID            *uint     `gorm:"index" json:"fileId,omitempty"`
-	FileHash          string    `gorm:"size:66;index;not null" json:"fileHash"`
+	FileHash          string    `gorm:"size:66;index;index:idx_submissions_hash_chain,priority:1;not null" json:"fileHash"`
 	FileName          string    `gorm:"size:255" json:"fileName"`
 	URI               string    `gorm:"size:512" json:"uri,omitempty"`
 	BlockNumber       uint64    `json:"blockNumber"`
 	BlockTime         time.Time `json:"blockTime"`
 	TxHash            string    `gorm:"size:66" json:"txHash"`
 	Late              bool      `json:"late"`
-	Duplicate         bool      `json:"duplicate"`
+	Duplicate         bool      `gorm:"index" json:"duplicate"`
 	CreatedAt         time.Time `json:"createdAt"`
 }
 
@@ -129,8 +129,8 @@ func (BatchManifest) TableName() string { return "batch_manifests" }
 // BatchManifestEntry 把清单条目展开为可索引行，避免 proof/receipt 全表扫描并反序列化全部清单。
 type BatchManifestEntry struct {
 	ID           uint      `gorm:"primaryKey" json:"id"`
-	BatchID      uint      `gorm:"uniqueIndex:idx_batch_submission;not null" json:"batchId"`
-	SubmissionID uint64    `gorm:"uniqueIndex:idx_batch_submission;index;not null" json:"submissionId"`
+	BatchID      uint      `gorm:"uniqueIndex:idx_batch_submission;index:idx_bme_submission_batch,priority:2;not null" json:"batchId"`
+	SubmissionID uint64    `gorm:"uniqueIndex:idx_batch_submission;index;index:idx_bme_submission_batch,priority:1;not null" json:"submissionId"`
 	AssignmentID uint64    `json:"assignmentId"`
 	FileName     string    `gorm:"size:255" json:"fileName"`
 	FileHash     string    `gorm:"size:66" json:"fileHash"`
@@ -144,34 +144,34 @@ type BatchManifestEntry struct {
 func (BatchManifestEntry) TableName() string { return "batch_manifest_entries" }
 
 type AuditLog struct {
-	ID         uint      `gorm:"primaryKey" json:"id"`
+	ID         uint      `gorm:"primaryKey;index:idx_audit_logs_action_id,priority:2" json:"id"`
 	ActorID    uint      `gorm:"index" json:"actorId"`
-	Action     string    `gorm:"size:64;index" json:"action"`
+	Action     string    `gorm:"size:64;index;index:idx_audit_logs_action_id,priority:1" json:"action"`
 	TargetType string    `gorm:"size:32" json:"targetType"`
 	TargetID   string    `gorm:"size:64" json:"targetId"`
 	DetailJSON string    `gorm:"type:text" json:"detail,omitempty"`
 	IP         string    `gorm:"size:64" json:"ip,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
+	CreatedAt  time.Time `gorm:"index" json:"createdAt"`
 }
 
 type Appeal struct {
-	ID           uint      `gorm:"primaryKey" json:"id"`
+	ID           uint      `gorm:"primaryKey;index:idx_appeals_status_id,priority:2;index:idx_appeals_user_id_id,priority:2" json:"id"`
 	SubmissionID uint      `gorm:"index;not null" json:"submissionId"`
-	UserID       uint      `gorm:"index;not null" json:"userId"`
+	UserID       uint      `gorm:"index:idx_appeals_user_id_id,priority:1;not null" json:"userId"`
 	Reason       string    `gorm:"type:text" json:"reason"`
-	Status       string    `gorm:"size:16;default:pending" json:"status"`
+	Status       string    `gorm:"size:16;default:pending;index:idx_appeals_status_id,priority:1" json:"status"`
 	Resolution   string    `gorm:"type:text" json:"resolution,omitempty"`
 	CreatedAt    time.Time `json:"createdAt"`
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
 type Notification struct {
-	ID        uint       `gorm:"primaryKey" json:"id"`
-	UserID    uint       `gorm:"index;not null" json:"userId"`
+	ID        uint       `gorm:"primaryKey;index:idx_notifications_user_id_id,priority:2" json:"id"`
+	UserID    uint       `gorm:"index:idx_notifications_user_id_id,priority:1;index:idx_notifications_user_read,priority:1;not null" json:"userId"`
 	Type      string     `gorm:"size:32" json:"type"`
 	Title     string     `gorm:"size:128" json:"title"`
 	Body      string     `gorm:"type:text" json:"body"`
-	ReadAt    *time.Time `json:"readAt,omitempty"`
+	ReadAt    *time.Time `gorm:"index:idx_notifications_user_read,priority:2" json:"readAt,omitempty"`
 	CreatedAt time.Time  `json:"createdAt"`
 }
 

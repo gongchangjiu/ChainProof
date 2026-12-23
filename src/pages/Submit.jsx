@@ -142,9 +142,11 @@ export default function Submit({
     setError("");
 
     try {
-      const nonce = await readContract.nonces(wallet.account);
-      // 以链上最新区块时间为基准，避免链上时间被推进后签名过期
-      const latestBlock = await readContract.runner.getBlock("latest");
+      // 并发获取用户 nonce 与最新区块时间，减少一次链上串行 RTT
+      const [nonce, latestBlock] = await Promise.all([
+        readContract.nonces(wallet.account),
+        readContract.runner.getBlock("latest")
+      ]);
       const chainNow = Number(latestBlock?.timestamp) || Math.floor(Date.now() / 1000);
       const signatureDeadline = BigInt(chainNow + 3600);
       const payload = {

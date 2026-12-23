@@ -8,13 +8,18 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"sync"
+	"time"
 
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethclient"
 	"github.com/ethereum/go-ethereum/rpc"
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 )
 
 // Deployment describes a trusted PublicationRegistry deployment.
@@ -89,6 +94,302 @@ func validateAnchorDeployment(deployment Deployment) (*big.Int, error) {
 	return chainID, nil
 }
 
+type sharedAnchorClient struct {
+	client  *ethclient.Client
+	refs    int
+	retired bool
+}
+
+// AnchorConfirmer 复用长连接并缓存已验证的静态部署元数据，避免每次锚定确认重复建连与 3 次部署前置 RPC。
+// 通过引用计数与锁外建连确保：错误失效或 Close 绝不会关闭仍在被并发请求使用的底层连接，且不持锁执行网络 I/O。
+type AnchorConfirmer struct {
+	rpcURL     string
+	deployment Deployment
+
+	mu          sync.Mutex
+	current     *sharedAnchorClient
+	closed      bool
+	wantChainID *big.Int
+	initGroup   singleflight.Group
+}
+
+func NewAnchorConfirmer(rpcURL string, deployment Deployment) *AnchorConfirmer {
+	return &AnchorConfirmer{
+		rpcURL:     rpcURL,
+		deployment: deployment,
+	}
+}
+
+func (c *AnchorConfirmer) Close() {
+	if c == nil {
+		return
+	}
+	var toClose *ethclient.Client
+	c.mu.Lock()
+	c.closed = true
+	if c.current != nil {
+		sc := c.current
+		c.current = nil
+		sc.retired = true
+		if sc.refs == 0 {
+			toClose = sc.client
+		}
+	}
+	c.mu.Unlock()
+	if toClose != nil {
+		toClose.Close()
+	}
+}
+
+func (c *AnchorConfirmer) invalidate(target *sharedAnchorClient) {
+	if c == nil || target == nil {
+		return
+	}
+	var toClose *ethclient.Client
+	c.mu.Lock()
+	if c.current == target {
+		c.current = nil
+		target.retired = true
+		if target.refs == 0 {
+			toClose = target.client
+		}
+	}
+	c.mu.Unlock()
+	if toClose != nil {
+		toClose.Close()
+	}
+}
+
+func (c *AnchorConfirmer) releaseClient(sc *sharedAnchorClient) {
+	if c == nil || sc == nil {
+		return
+	}
+	var toClose *ethclient.Client
+	c.mu.Lock()
+	sc.refs--
+	if sc.refs == 0 && sc.retired {
+		toClose = sc.client
+	}
+	c.mu.Unlock()
+	if toClose != nil {
+		toClose.Close()
+	}
+}
+
+type anchorVerificationError struct {
+	err error
+}
+
+func (e *anchorVerificationError) Error() string { return e.err.Error() }
+func (e *anchorVerificationError) Unwrap() error { return e.err }
+
+func newAnchorVerificationError(err error) error {
+	return &anchorVerificationError{err: err}
+}
+
+// shouldInvalidateAnchorClient 区分底层链状态/传输异常与确定性业务错误：
+// 调用方取消、txHash 不存在（ethereum.NotFound）或确定性的凭证/状态不匹配不应销毁健康的共享长连接。
+func shouldInvalidateAnchorClient(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, ethereum.NotFound) {
+		return false
+	}
+	var verifyErr *anchorVerificationError
+	if errors.As(err, &verifyErr) {
+		return false
+	}
+	return true
+}
+
+func (c *AnchorConfirmer) acquireClient(ctx context.Context) (*sharedAnchorClient, error) {
+	const maxAcquireAttempts = 3
+	for attempt := 0; attempt < maxAcquireAttempts; attempt++ {
+		c.mu.Lock()
+		if c.closed {
+			c.mu.Unlock()
+			return nil, errors.New("handover anchor confirmer closed")
+		}
+		if c.current != nil {
+			sc := c.current
+			sc.refs++
+			c.mu.Unlock()
+			return sc, nil
+		}
+		wantChainID := c.wantChainID
+		c.mu.Unlock()
+
+		if wantChainID == nil {
+			var err error
+			wantChainID, err = validateAnchorDeployment(c.deployment)
+			if err != nil {
+				return nil, err
+			}
+			c.mu.Lock()
+			c.wantChainID = wantChainID
+			c.mu.Unlock()
+		}
+
+		// 锁外通过 singleflight 合并并发建连与部署元数据校验，避免持锁阻塞 Close/并发读，且脱离单个请求提前取消。
+		ch := c.initGroup.DoChan("init", func() (interface{}, error) {
+			initCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+
+			client, err := ethclient.DialContext(initCtx, c.rpcURL)
+			if err != nil {
+				return nil, fmt.Errorf("connect to handover RPC: %w", err)
+			}
+			if err := verifyDeploymentMetadata(initCtx, client, wantChainID, c.deployment); err != nil {
+				client.Close()
+				return nil, err
+			}
+			sc := &sharedAnchorClient{client: client}
+			c.mu.Lock()
+			if c.closed {
+				c.mu.Unlock()
+				client.Close()
+				return nil, errors.New("handover anchor confirmer closed")
+			}
+			if c.current != nil {
+				existing := c.current
+				c.mu.Unlock()
+				client.Close()
+				return existing, nil
+			}
+			c.current = sc
+			c.mu.Unlock()
+			return sc, nil
+		})
+
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case res := <-ch:
+			if res.Err != nil {
+				return nil, res.Err
+			}
+			sc := res.Val.(*sharedAnchorClient)
+			c.mu.Lock()
+			if c.closed {
+				c.mu.Unlock()
+				return nil, errors.New("handover anchor confirmer closed")
+			}
+			if sc.retired {
+				c.mu.Unlock()
+				// 在拿到结果的瞬间被并发失效，进入有界重试循环，避免无界递归。
+				continue
+			}
+			sc.refs++
+			c.mu.Unlock()
+			return sc, nil
+		}
+	}
+	return nil, errors.New("handover anchor client continuously invalidated")
+}
+
+func (c *AnchorConfirmer) Confirm(ctx context.Context, batchID uint64, root common.Hash, count uint32, txHash common.Hash) (AnchorEvidence, error) {
+	if batchID == 0 || root == (common.Hash{}) || count == 0 || txHash == (common.Hash{}) {
+		return AnchorEvidence{}, errors.New("invalid handover batch or anchor transaction hash")
+	}
+	sc, err := c.acquireClient(ctx)
+	if err != nil {
+		return AnchorEvidence{}, err
+	}
+	defer c.releaseClient(sc)
+
+	evidence, err := confirmWithClient(ctx, sc.client, c.deployment, batchID, root, count, txHash)
+	if err != nil {
+		if shouldInvalidateAnchorClient(err) {
+			c.invalidate(sc)
+		}
+		return AnchorEvidence{}, err
+	}
+	return evidence, nil
+}
+
+func verifyDeploymentMetadata(ctx context.Context, client *ethclient.Client, wantChainID *big.Int, deployment Deployment) error {
+	g, gctx := errgroup.WithContext(ctx)
+
+	g.Go(func() error {
+		chainID, err := client.ChainID(gctx)
+		if err != nil {
+			return fmt.Errorf("read handover chain ID: %w", err)
+		}
+		if chainID.Cmp(wantChainID) != 0 {
+			return fmt.Errorf("handover chain ID is %s, expected %s", chainID, wantChainID)
+		}
+		return nil
+	})
+	g.Go(func() error {
+		if _, err := checkCanonicalAnchorBlock(gctx, client.Client(), 0, deployment.GenesisHash); err != nil {
+			return fmt.Errorf("check handover genesis block: %w", err)
+		}
+		return nil
+	})
+	g.Go(func() error {
+		deploymentReceipt, err := client.TransactionReceipt(gctx, deployment.DeploymentTxHash)
+		if err != nil {
+			return fmt.Errorf("read handover deployment receipt: %w", err)
+		}
+		if deploymentReceipt.Status != types.ReceiptStatusSuccessful || deploymentReceipt.TxHash != deployment.DeploymentTxHash ||
+			deploymentReceipt.BlockHash != deployment.DeploymentBlockHash || deploymentReceipt.ContractAddress != deployment.Address ||
+			deploymentReceipt.BlockNumber == nil || !deploymentReceipt.BlockNumber.IsUint64() || deploymentReceipt.BlockNumber.Uint64() != deployment.DeploymentBlock {
+			return errors.New("receipt does not match the trusted handover deployment")
+		}
+		return nil
+	})
+
+	return g.Wait()
+}
+
+func confirmWithClient(ctx context.Context, client *ethclient.Client, deployment Deployment, batchID uint64, root common.Hash, count uint32, txHash common.Hash) (AnchorEvidence, error) {
+	receipt, err := client.TransactionReceipt(ctx, txHash)
+	if err != nil {
+		return AnchorEvidence{}, fmt.Errorf("read handover anchor receipt: %w", err)
+	}
+	if receipt.Status != types.ReceiptStatusSuccessful || receipt.TxHash != txHash || receipt.BlockHash == (common.Hash{}) ||
+		receipt.BlockNumber == nil || !receipt.BlockNumber.IsUint64() || receipt.BlockNumber.Uint64() < deployment.DeploymentBlock {
+		return AnchorEvidence{}, newAnchorVerificationError(errors.New("invalid or unsuccessful handover anchor receipt"))
+	}
+	batchWord := common.BigToHash(new(big.Int).SetUint64(batchID))
+	countWord := common.BigToHash(new(big.Int).SetUint64(uint64(count)))
+	logEntry, anchor, err := findBatchAnchorLog(receipt, deployment.Address, batchWord, root, countWord)
+	if err != nil {
+		return AnchorEvidence{}, newAnchorVerificationError(err)
+	}
+
+	if err := checkAnchoredBatch(ctx, client.Client(), deployment.Address, receipt.BlockHash, batchWord, root, count, anchor); err != nil {
+		return AnchorEvidence{}, err
+	}
+
+	// 状态核验后并行确认 deploymentBlock 与 anchorBlock 仍在主链，防止核验窗口期重组。
+	var timestamp uint64
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		if _, err := checkCanonicalAnchorBlock(gctx, client.Client(), deployment.DeploymentBlock, deployment.DeploymentBlockHash); err != nil {
+			return fmt.Errorf("check handover deployment block: %w", err)
+		}
+		return nil
+	})
+	g.Go(func() error {
+		ts, err := checkCanonicalAnchorBlock(gctx, client.Client(), receipt.BlockNumber.Uint64(), receipt.BlockHash)
+		if err != nil {
+			return fmt.Errorf("check handover anchor block: %w", err)
+		}
+		timestamp = ts
+		return nil
+	})
+	if err := g.Wait(); err != nil {
+		return AnchorEvidence{}, err
+	}
+
+	return AnchorEvidence{
+		TxHash: txHash, BlockNumber: receipt.BlockNumber.String(), BlockHash: receipt.BlockHash,
+		LogIndex: logEntry.Index, BlockTimestamp: timestamp, Anchor: anchor,
+	}, nil
+}
+
 // ConfirmAnchor checks a batch against the configured deployment and its RPC.
 // The RPC is trusted to serve canonical chain data and historical state.
 func ConfirmAnchor(ctx context.Context, rpcURL string, deployment Deployment, batchID uint64, root common.Hash, count uint32, txHash common.Hash) (AnchorEvidence, error) {
@@ -104,54 +405,10 @@ func ConfirmAnchor(ctx context.Context, rpcURL string, deployment Deployment, ba
 		return AnchorEvidence{}, fmt.Errorf("connect to handover RPC: %w", err)
 	}
 	defer client.Close()
-	chainID, err := client.ChainID(ctx)
-	if err != nil {
-		return AnchorEvidence{}, fmt.Errorf("read handover chain ID: %w", err)
-	}
-	if chainID.Cmp(wantChainID) != 0 {
-		return AnchorEvidence{}, fmt.Errorf("handover chain ID is %s, expected %s", chainID, wantChainID)
-	}
-	if _, err := checkCanonicalAnchorBlock(ctx, client.Client(), 0, deployment.GenesisHash); err != nil {
-		return AnchorEvidence{}, fmt.Errorf("check handover genesis block: %w", err)
-	}
-	deploymentReceipt, err := client.TransactionReceipt(ctx, deployment.DeploymentTxHash)
-	if err != nil {
-		return AnchorEvidence{}, fmt.Errorf("read handover deployment receipt: %w", err)
-	}
-	if deploymentReceipt.Status != types.ReceiptStatusSuccessful || deploymentReceipt.TxHash != deployment.DeploymentTxHash ||
-		deploymentReceipt.BlockHash != deployment.DeploymentBlockHash || deploymentReceipt.ContractAddress != deployment.Address ||
-		deploymentReceipt.BlockNumber == nil || !deploymentReceipt.BlockNumber.IsUint64() || deploymentReceipt.BlockNumber.Uint64() != deployment.DeploymentBlock {
-		return AnchorEvidence{}, errors.New("receipt does not match the trusted handover deployment")
-	}
-
-	receipt, err := client.TransactionReceipt(ctx, txHash)
-	if err != nil {
-		return AnchorEvidence{}, fmt.Errorf("read handover anchor receipt: %w", err)
-	}
-	if receipt.Status != types.ReceiptStatusSuccessful || receipt.TxHash != txHash || receipt.BlockHash == (common.Hash{}) ||
-		receipt.BlockNumber == nil || !receipt.BlockNumber.IsUint64() || receipt.BlockNumber.Uint64() < deployment.DeploymentBlock {
-		return AnchorEvidence{}, errors.New("invalid or unsuccessful handover anchor receipt")
-	}
-	batchWord := common.BigToHash(new(big.Int).SetUint64(batchID))
-	countWord := common.BigToHash(new(big.Int).SetUint64(uint64(count)))
-	log, anchor, err := findBatchAnchorLog(receipt, deployment.Address, batchWord, root, countWord)
-	if err != nil {
+	if err := verifyDeploymentMetadata(ctx, client, wantChainID, deployment); err != nil {
 		return AnchorEvidence{}, err
 	}
-	if err := checkAnchoredBatch(ctx, client.Client(), deployment.Address, receipt.BlockHash, batchWord, root, count, anchor); err != nil {
-		return AnchorEvidence{}, err
-	}
-	if _, err := checkCanonicalAnchorBlock(ctx, client.Client(), deployment.DeploymentBlock, deployment.DeploymentBlockHash); err != nil {
-		return AnchorEvidence{}, fmt.Errorf("check handover deployment block: %w", err)
-	}
-	timestamp, err := checkCanonicalAnchorBlock(ctx, client.Client(), receipt.BlockNumber.Uint64(), receipt.BlockHash)
-	if err != nil {
-		return AnchorEvidence{}, fmt.Errorf("check handover anchor block: %w", err)
-	}
-	return AnchorEvidence{
-		TxHash: txHash, BlockNumber: receipt.BlockNumber.String(), BlockHash: receipt.BlockHash,
-		LogIndex: log.Index, BlockTimestamp: timestamp, Anchor: anchor,
-	}, nil
+	return confirmWithClient(ctx, client, deployment, batchID, root, count, txHash)
 }
 
 func checkCanonicalAnchorBlock(ctx context.Context, client *rpc.Client, number uint64, wantHash common.Hash) (uint64, error) {
@@ -213,7 +470,7 @@ func checkAnchoredBatch(ctx context.Context, client *rpc.Client, address common.
 		return fmt.Errorf("encode expected getBatch result: %w", err)
 	}
 	if !bytes.Equal(result, want) {
-		return errors.New("getBatch state does not match the BatchAnchored log")
+		return newAnchorVerificationError(errors.New("getBatch state does not match the BatchAnchored log"))
 	}
 	return nil
 }

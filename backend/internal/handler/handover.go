@@ -28,6 +28,7 @@ type handoverAPI struct {
 	domain           handover.Domain
 	sender, receiver common.Address
 	deployment       handover.Deployment
+	confirmer        *handover.AnchorConfirmer
 	confirm          func(context.Context, uint64, common.Hash, uint32, common.Hash) (handover.AnchorEvidence, error)
 }
 
@@ -47,19 +48,25 @@ func newHandoverAPI(cfg config.Config) *handoverAPI {
 		log.Print("handover disabled: configure distinct sender and receiver wallets")
 		return nil
 	}
+	confirmer := handover.NewAnchorConfirmer(cfg.HandoverRPCURL, deployment)
 	return &handoverAPI{
 		domain:     handover.Domain{Name: "ChainProof Handover", Version: "1", ChainID: deployment.ChainID, VerifyingContract: deployment.Address},
 		sender:     sender,
 		receiver:   receiver,
 		deployment: deployment,
-		confirm: func(ctx context.Context, id uint64, root common.Hash, count uint32, tx common.Hash) (handover.AnchorEvidence, error) {
-			return handover.ConfirmAnchor(ctx, cfg.HandoverRPCURL, deployment, id, root, count, tx)
-		},
+		confirmer:  confirmer,
+		confirm:    confirmer.Confirm,
 	}
 }
 
 func (h *handoverAPI) scope() string {
 	return strings.Join([]string{h.domain.ChainID, h.deployment.GenesisHash.Hex(), h.domain.VerifyingContract.Hex(), h.sender.Hex(), h.receiver.Hex()}, "/")
+}
+
+func (h *handoverAPI) close() {
+	if h != nil && h.confirmer != nil {
+		h.confirmer.Close()
+	}
 }
 
 func handoverWallet(c *gin.Context) common.Address {

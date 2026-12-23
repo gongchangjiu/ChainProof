@@ -1,3 +1,4 @@
+import { memo } from "react";
 import Icon from "./Icon";
 import { shortAddress } from "../lib/format";
 import { CHAIN_NAME, CONTRACT_ADDRESS, EXPECTED_CHAIN_ID } from "../lib/chain";
@@ -62,7 +63,7 @@ const PAGE_META = {
   audit: { title: "审计日志", subtitle: "登录、授权、批次、上传与导出操作留痕" }
 };
 
-export function Sidebar({ tab, onChange, stats, wallet, roles, wrongNetwork }) {
+export const Sidebar = memo(function Sidebar({ tab, onChange, stats, wallet, roles, wrongNetwork }) {
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -119,9 +120,9 @@ export function Sidebar({ tab, onChange, stats, wallet, roles, wrongNetwork }) {
       </div>
     </aside>
   );
-}
+});
 
-export function Topbar({
+export const Topbar = memo(function Topbar({
   tab,
   wallet,
   roles,
@@ -174,7 +175,7 @@ export function Topbar({
       </div>
     </header>
   );
-}
+});
 
 export function SetupScreen({ onOpenHandover }) {
   return (

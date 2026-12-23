@@ -17,22 +17,24 @@ async function main() {
     throw new Error('Configure two distinct nonzero addresses for administration and anchoring');
   }
 
-  const genesis = await ethers.provider.getBlock(0);
+  const [genesis, actualNetwork, factory, artifact] = await Promise.all([
+    ethers.provider.getBlock(0),
+    ethers.provider.getNetwork(),
+    ethers.getContractFactory('PublicationRegistry', deployer),
+    hre.artifacts.readArtifact('PublicationRegistry'),
+  ]);
   if (!genesis?.hash) throw new Error('Unable to identify the deployment network');
-  const actualNetwork = await ethers.provider.getNetwork();
-  const factory = await ethers.getContractFactory('PublicationRegistry', deployer);
   const registry = await factory.deploy(administrator, anchor);
-  await registry.waitForDeployment();
   const tx = registry.deploymentTransaction();
+  if (!tx) throw new Error('PublicationRegistry deployment transaction missing');
   const receipt = await tx.wait();
   if (receipt?.status !== 1) throw new Error('PublicationRegistry deployment failed');
 
-  const artifact = await hre.artifacts.readArtifact('PublicationRegistry');
   const manifest = {
     schemaVersion: 1,
     chainId: actualNetwork.chainId.toString(),
     genesisHash: genesis.hash,
-    address: await registry.getAddress(),
+    address: receipt.contractAddress || await registry.getAddress(),
     deploymentTxHash: tx.hash,
     deploymentBlock: receipt.blockNumber,
     deploymentBlockHash: receipt.blockHash,

@@ -138,7 +138,7 @@ func (s *Server) listAppeals(c *gin.Context) {
 	user, _ := currentUser(c)
 	page, pageSize := pagination(c)
 
-	query := s.db.Model(&model.Appeal{})
+	query := s.readDB.Model(&model.Appeal{})
 	if user.Role == "student" {
 		query = query.Where("user_id = ?", user.ID)
 	}
@@ -165,7 +165,7 @@ func (s *Server) listAppeals(c *gin.Context) {
 	submissionMap := map[uint]model.Submission{}
 	if len(submissionIDs) > 0 {
 		var submissions []model.Submission
-		_ = s.db.Where("id IN ?", submissionIDs).Find(&submissions).Error
+		_ = s.readDB.Where("id IN ?", submissionIDs).Find(&submissions).Error
 		for _, submission := range submissions {
 			submissionMap[submission.ID] = submission
 		}
@@ -263,7 +263,7 @@ func (s *Server) listNotifications(c *gin.Context) {
 	}
 	page, pageSize := pagination(c)
 
-	query := s.db.Model(&model.Notification{}).Where("user_id = ?", user.ID)
+	query := s.readDB.Model(&model.Notification{}).Where("user_id = ?", user.ID)
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		fail(c, http.StatusInternalServerError, 50001, "查询通知失败")
@@ -277,7 +277,7 @@ func (s *Server) listNotifications(c *gin.Context) {
 	}
 
 	var unread int64
-	_ = s.db.Model(&model.Notification{}).
+	_ = s.readDB.Model(&model.Notification{}).
 		Where("user_id = ? AND read_at IS NULL", user.ID).
 		Count(&unread).Error
 
