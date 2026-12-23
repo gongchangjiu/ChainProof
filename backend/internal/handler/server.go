@@ -2,6 +2,7 @@ package handler
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"log"
 	"net/http"
@@ -103,6 +104,7 @@ func (s *Server) routes() *gin.Engine {
 	router.Use(gin.Recovery())
 	router.Use(requestIDMiddleware())
 	router.Use(corsMiddleware(s.cfg.CORSOrigins))
+	router.Use(gzipMiddleware())
 
 	router.GET("/health", s.health)
 	router.GET("/api/v1/health", s.health)
@@ -188,21 +190,112 @@ func (s *Server) serveWeb(router *gin.Engine) {
 	}
 
 	indexPath := filepath.Join(s.cfg.WebDir, "index.html")
-	if _, err := os.Stat(indexPath); err != nil {
+	initialInfo, err := os.Stat(indexPath)
+	if err != nil {
 		log.Printf("web ui disabled: %s not found (run npm run build)", indexPath)
 		return
 	}
+	initialBytes, err := os.ReadFile(indexPath)
+	if err != nil {
+		log.Printf("web ui disabled: failed to read %s: %v", indexPath, err)
+		return
+	}
+	initialSum := sha256.Sum256(initialBytes)
 
-	router.Static("/assets", filepath.Join(s.cfg.WebDir, "assets"))
-	router.GET("/", func(c *gin.Context) {
-		c.File(indexPath)
-	})
+	var (
+		indexMu      sync.RWMutex
+		indexModTime = initialInfo.ModTime()
+		indexSize    = initialInfo.Size()
+		indexBytes   = initialBytes
+		indexETag    = formatETag(hex.EncodeToString(initialSum[:]))
+	)
+
+	// 按文件 ModTime/Size 轻量校验：文件未变时零磁盘读取，运行期重新执行 vite build 时自动刷新内容与 ETag。
+	loadIndex := func() ([]byte, string, error) {
+		info, statErr := os.Stat(indexPath)
+		if statErr != nil {
+			return nil, "", statErr
+		}
+		indexMu.RLock()
+		if info.ModTime().Equal(indexModTime) && info.Size() == indexSize && len(indexBytes) > 0 {
+			data, etag := indexBytes, indexETag
+			indexMu.RUnlock()
+			return data, etag, nil
+		}
+		indexMu.RUnlock()
+
+		fresh, readErr := os.ReadFile(indexPath)
+		if readErr != nil {
+			return nil, "", readErr
+		}
+		sum := sha256.Sum256(fresh)
+		etag := formatETag(hex.EncodeToString(sum[:]))
+
+		indexMu.Lock()
+		indexModTime = info.ModTime()
+		indexSize = info.Size()
+		indexBytes = fresh
+		indexETag = etag
+		indexMu.Unlock()
+		return fresh, etag, nil
+	}
+
+	serveIndex := func(c *gin.Context) {
+		data, etag, loadErr := loadIndex()
+		if loadErr != nil {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		c.Header("ETag", etag)
+		c.Header("Cache-Control", "no-cache")
+		if matchIfNoneMatch(c.GetHeader("If-None-Match"), etag) {
+			c.Status(http.StatusNotModified)
+			return
+		}
+		c.Data(http.StatusOK, "text/html; charset=utf-8", data)
+	}
+
+	assetsFS := http.Dir(filepath.Join(s.cfg.WebDir, "assets"))
+	serveAsset := func(c *gin.Context) {
+		relPath := strings.TrimPrefix(c.Param("filepath"), "/")
+		if relPath == "" {
+			c.Header("Cache-Control", "no-store")
+			c.Status(http.StatusNotFound)
+			return
+		}
+		file, err := assetsFS.Open(relPath)
+		if err != nil {
+			c.Header("Cache-Control", "no-store")
+			c.Status(http.StatusNotFound)
+			return
+		}
+		defer file.Close()
+
+		info, err := file.Stat()
+		if err != nil || info.IsDir() {
+			c.Header("Cache-Control", "no-store")
+			c.Status(http.StatusNotFound)
+			return
+		}
+		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), file)
+	}
+	router.GET("/assets/*filepath", serveAsset)
+	router.HEAD("/assets/*filepath", serveAsset)
+
+	router.GET("/", serveIndex)
+	router.HEAD("/", serveIndex)
 	router.NoRoute(func(c *gin.Context) {
-		if strings.HasPrefix(c.Request.URL.Path, "/api/") || c.Request.URL.Path == "/health" {
+		path := c.Request.URL.Path
+		if strings.HasPrefix(path, "/api/") || path == "/health" {
 			fail(c, http.StatusNotFound, 40401, "接口不存在")
 			return
 		}
-		c.File(indexPath)
+		if strings.HasPrefix(path, "/assets/") {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		serveIndex(c)
 	})
 	log.Printf("web ui served from %s", s.cfg.WebDir)
 }
@@ -232,7 +325,7 @@ func corsMiddleware(origins []string) gin.HandlerFunc {
 		if origin != "" {
 			if _, ok := allowed[origin]; ok || len(allowed) == 0 {
 				c.Header("Access-Control-Allow-Origin", origin)
-				c.Header("Vary", "Origin")
+				appendVary(c.Writer.Header(), "Origin")
 			}
 		}
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")

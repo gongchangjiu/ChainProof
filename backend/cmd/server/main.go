@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
 	"chainproof/backend/internal/auth"
@@ -39,6 +40,10 @@ func main() {
 		log.Printf("redis rate limit enabled: addr=%s db=%d", cfg.RedisAddr, cfg.RedisDB)
 		defer handler.CloseRedisRateLimit()
 	}
+	if os.Getenv("GIN_MODE") == "" && !strings.EqualFold(os.Getenv("APP_ENV"), "dev") {
+		gin.SetMode(gin.ReleaseMode)
+	}
+
 	dbHandles, err := database.OpenPair(cfg.DatabaseDSN)
 	if err != nil {
 		log.Fatalf("open database: %v", err)
@@ -89,15 +94,35 @@ func main() {
 		log.Printf("chain indexer started: interval=%s", cfg.IndexerInterval)
 	}
 
+	// 按可配置上传上限给出宽松的读写超时，既防 Slowloris（ReadHeaderTimeout=15s），又不误伤大文件慢速上传与大导出。
+	ioTimeout := 180 * time.Second
+	if extraMB := cfg.MaxUploadBytes / (1 << 20); extraMB > 50 {
+		extra := time.Duration(extraMB-50) * 2 * time.Second
+		if ioTimeout+extra > 10*time.Minute {
+			ioTimeout = 10 * time.Minute
+		} else {
+			ioTimeout += extra
+		}
+	}
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.HTTPPort,
 		Handler:           server.Router(),
-		ReadHeaderTimeout: 5 * time.Second,
+		ReadHeaderTimeout: 15 * time.Second,
+		ReadTimeout:       ioTimeout,
+		WriteTimeout:      ioTimeout,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {
 		log.Printf("ChainProof API listening on http://127.0.0.1:%s", cfg.HTTPPort)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			cancel()
+			indexerWG.Wait()
+			server.Close()
+			_ = dbHandles.Close()
+			if chainClient != nil {
+				chainClient.Close()
+			}
 			log.Fatalf("http server: %v", err)
 		}
 	}()

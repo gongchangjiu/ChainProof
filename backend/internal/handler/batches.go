@@ -184,7 +184,7 @@ func (s *Server) confirmBatch(c *gin.Context) {
 	}
 
 	var request confirmBatchRequest
-	if !bindJSON(c, &request) {
+	if !bindJSONWithLimit(c, &request, largeMaxJSONBytes) {
 		return
 	}
 	if !isTxHash(request.TxHash) {
