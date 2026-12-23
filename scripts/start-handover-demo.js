@@ -26,6 +26,20 @@ function defaultSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function waitWithTimeout(promise, ms) {
+  let timer = null;
+  const timeoutPromise = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+    if (typeof timer.unref === "function") timer.unref();
+  });
+  return Promise.race([
+    promise.then(() => true),
+    timeoutPromise
+  ]).finally(() => {
+    if (timer !== null) clearTimeout(timer);
+  });
+}
+
 function readPort(env, key, fallback) {
   const raw = env[key];
   if (raw === undefined || raw === "") return fallback;
@@ -105,11 +119,20 @@ async function assertPortsFree(ports, withVerifier, options = {}) {
   ];
   if (withVerifier) checks.push({ port: ports.verifier, label: "独立核验页" });
 
-  for (const { port, label } of checks) {
-    let listening;
-    try {
-      listening = await isPortListening(port, "127.0.0.1", options.timeoutMs || 1500);
-    } catch (error) {
+  const timeoutMs = options.timeoutMs || 1500;
+  const results = await Promise.all(
+    checks.map(async (item) => {
+      try {
+        const listening = await isPortListening(item.port, "127.0.0.1", timeoutMs);
+        return { ...item, listening, error: null };
+      } catch (error) {
+        return { ...item, listening: false, error };
+      }
+    })
+  );
+
+  for (const { port, label, listening, error } of results) {
+    if (error) {
       throw new Error(`无法确认${label}端口 ${port} 是否可用：${error.message}`);
     }
     if (listening) {
@@ -302,6 +325,30 @@ function buildGoBackend({ root: rootDir, tempDir, env, platform, spawnSyncImpl }
   return { command: binary, args: [] };
 }
 
+function buildGoBackendAsync({ root: rootDir, tempDir, env, platform, spawnImpl, onChild }) {
+  const binary = path.join(tempDir, platform === "win32" ? "chainproof-demo-server.exe" : "chainproof-demo-server");
+  return new Promise((resolve, reject) => {
+    const child = spawnImpl("go", ["build", "-o", binary, "./cmd/server"], {
+      cwd: path.join(rootDir, "backend"),
+      env,
+      stdio: "inherit",
+      windowsHide: true,
+      detached: platform !== "win32"
+    });
+    if (onChild) onChild(child);
+    child.once("error", (error) => {
+      reject(new Error(`无法运行 go build（${error.message}）。请确认已安装 Go 1.25 并在 PATH 中。`));
+    });
+    child.once("exit", (code, signal) => {
+      if (code === 0) {
+        resolve({ command: binary, args: [] });
+      } else {
+        reject(new Error(`构建 Go 后端失败（退出码 ${code ?? signal ?? "未知"}）`));
+      }
+    });
+  });
+}
+
 function npmPrepareCommand(env, platform) {
   if (env.npm_execpath) {
     return { command: process.execPath, args: [env.npm_execpath, "run", "demo:handover:prepare"] };
@@ -491,20 +538,26 @@ async function runDemo(options = {}, deps = {}) {
   const cleanup = async () => {
     if (abortSignal) abortSignal.removeEventListener("abort", onAbort);
     if (installExitHook) process.removeListener("exit", emergencyCleanup);
-    for (const entry of [...children].reverse()) {
+    const activeEntries = [...children].reverse().filter((entry) => {
       entry.expected = true;
       const child = entry.child;
-      if (entry.exited || !child.pid || hasExited(child)) continue;
-      killEntry(entry, false);
-      if (platform !== "win32") {
-        const finished = await Promise.race([
-          entry.exitedPromise.then(() => true),
-          sleep(timeouts.stop).then(() => false)
-        ]);
-        if (!finished && !hasExited(child)) killEntry(entry, true);
-      }
-      await Promise.race([entry.exitedPromise, sleep(timeouts.stop)]);
-    }
+      return !entry.exited && child && child.pid && !hasExited(child);
+    });
+    await Promise.all(
+      activeEntries.map(async (entry) => {
+        const child = entry.child;
+        killEntry(entry, false);
+        if (platform !== "win32") {
+          const finished = await waitWithTimeout(entry.exitedPromise, timeouts.stop);
+          if (!finished && !hasExited(child)) {
+            killEntry(entry, true);
+            await waitWithTimeout(entry.exitedPromise, timeouts.stop);
+          }
+        } else {
+          await waitWithTimeout(entry.exitedPromise, timeouts.stop);
+        }
+      })
+    );
     if (tempDir) {
       try {
         fs.rmSync(tempDir, { recursive: true, force: true });
@@ -525,19 +578,65 @@ async function runDemo(options = {}, deps = {}) {
     checkRunning();
 
     tempDir = fs.mkdtempSync(path.join(deps.tempRoot || os.tmpdir(), "chainproof-demo-"));
-    const buildBackend = deps.buildBackend || buildGoBackend;
-    const builtBackend = await buildBackend({
-      root: rootDir,
-      tempDir,
-      env,
-      platform,
-      spawnSyncImpl
-    });
-    checkRunning();
-    demoLog("Go 后端构建完成（临时二进制，不写入仓库）。");
+
+    // 并行编译 Go 后端与启动 Hardhat 本地链 + 统一准备，缩短冷启动串行链路；
+    // 仍严格维持 chain -> prepare -> backend -> verifier 的启动顺序契约。
+    const startBackendBuild = () => {
+      if (deps.buildBackend) {
+        return Promise.resolve().then(() =>
+          deps.buildBackend({
+            root: rootDir,
+            tempDir,
+            env,
+            platform,
+            spawnSyncImpl
+          })
+        );
+      }
+      if (deps.spawnSync && !deps.spawn) {
+        return Promise.resolve().then(() =>
+          buildGoBackend({
+            root: rootDir,
+            tempDir,
+            env,
+            platform,
+            spawnSyncImpl
+          })
+        );
+      }
+      return buildGoBackendAsync({
+        root: rootDir,
+        tempDir,
+        env,
+        platform,
+        spawnImpl,
+        onChild(child) {
+          const buildEntry = {
+            name: "go-build",
+            child,
+            shortLived: true,
+            expected: true,
+            exited: false,
+            exitInfo: null,
+            exitedPromise: null
+          };
+          buildEntry.exitedPromise = new Promise((resolve) => {
+            child.once("exit", (code, signal) => {
+              buildEntry.exited = true;
+              buildEntry.exitInfo = { code, signal };
+              resolve(buildEntry.exitInfo);
+            });
+          });
+          children.push(buildEntry);
+        }
+      });
+    };
+
+    const backendBuildPromise = startBackendBuild();
+    backendBuildPromise.catch((error) => fail(error));
 
     const chainSpec = (deps.chainCommand || (() => resolveChainCommand(rootDir, ports, platform)))();
-    demoLog("启动 Hardhat 本地链...");
+    demoLog("启动 Hardhat 本地链（同时后台编译 Go 后端）...");
     start("chain", chainSpec);
     await waitForRpc(rpcUrl, {
       timeoutMs: timeouts.rpc,
@@ -546,6 +645,7 @@ async function runDemo(options = {}, deps = {}) {
       onTick: checkRunning,
       pollIntervalMs
     });
+    checkRunning();
     demoLog(`本地链已就绪：${rpcUrl}（chainId ${HARDHAT_CHAIN_ID}）`);
 
     const prepareSpec = (deps.prepareCommand || (() => npmPrepareCommand(env, platform)))();
@@ -572,6 +672,16 @@ async function runDemo(options = {}, deps = {}) {
     }
     checkRunning();
     demoLog("统一准备完成。");
+
+    const builtBackend = await Promise.race([
+      backendBuildPromise,
+      stopPromise.then(() => {
+        throw new StopRequested();
+      }),
+      fatalPromise
+    ]);
+    checkRunning();
+    demoLog("Go 后端构建完成（临时二进制，不写入仓库）。");
 
     const backendEnv = {
       ...env,

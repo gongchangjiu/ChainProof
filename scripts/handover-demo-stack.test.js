@@ -455,3 +455,39 @@ test("运行中的后端异常退出会让总控失败并清理本地链", { tim
     fs.rmSync(fixtureDir, { recursive: true, force: true });
   }
 });
+
+test("后台 Go 编译失败时快速中止并清理本地链，不继续跑完统一准备", { timeout: 20000 }, async () => {
+  const { fixtureDir, fixtureFile, logFile } = stackFixture();
+  const [rpc, httpPort, verifier] = await freePorts(3);
+  const ports = { rpc, http: httpPort, verifier };
+  const logs = [];
+  const deps = {
+    ...stackDeps({ fixtureDir, fixtureFile, logFile, ports, logs }),
+    buildBackend: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      throw new Error("构建 Go 后端失败（模拟编译错误）");
+    }
+  };
+  try {
+    await assert.rejects(
+      runDemo(
+        {
+          ports,
+          rpcTimeoutMs: 5000,
+          backendTimeoutMs: 5000,
+          stopTimeoutMs: 1000,
+          pollIntervalMs: 30
+        },
+        deps
+      ),
+      /构建 Go 后端失败（模拟编译错误）/
+    );
+    await waitClosed(rpc);
+    const startedRoles = readEvents(logFile)
+      .filter((event) => event.event === "start")
+      .map((event) => event.role);
+    assert.ok(!startedRoles.includes("backend"), "backend should never start after build failure");
+  } finally {
+    fs.rmSync(fixtureDir, { recursive: true, force: true });
+  }
+});

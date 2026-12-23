@@ -7,6 +7,7 @@ const {
   demoEnvSettings,
   envValue,
   mergeEnv,
+  prepare,
   reusableHandover,
   reusableLegacy,
 } = require('./prepare-handover-demo.js');
@@ -120,4 +121,60 @@ test('旧单方合约与版本登记合约不同地址、匹配同一 RPC 且确
   await withManifest({ ...manifest, abi: [] }, async (file) => {
     assert.equal(await reusableLegacy(file, handoverAddress, '0x7a69', async () => '0x6000'), null);
   });
+});
+
+test('prepare 在两套合约都落盘后再执行前端 build（闭环 KI-13）', async () => {
+  const { mkdirSync, readFileSync } = require('node:fs');
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'chainproof-prepare-order-'));
+  try {
+    mkdirSync(path.join(tmpDir, 'handover-deployments'), { recursive: true });
+    mkdirSync(path.join(tmpDir, 'src'), { recursive: true });
+    mkdirSync(path.join(tmpDir, 'backend'), { recursive: true });
+
+    const manifestFile = path.join(tmpDir, 'handover-deployments', 'handoverLocal.json');
+    const legacyManifestFile = path.join(tmpDir, 'src', 'deployment.json');
+    const envFile = path.join(tmpDir, 'backend', '.env');
+    const order = [];
+    let legacyVisibleAtBuild = null;
+
+    await prepare({
+      rootDir: tmpDir,
+      manifestFile,
+      legacyManifestFile,
+      envFile,
+      log: () => {},
+      rpcCall: async (method) => {
+        if (method === 'eth_chainId') return '0x7a69';
+        if (method === 'eth_getBlockByNumber') return { hash: genesisHash };
+        return '0x';
+      },
+      runScript: (script) => {
+        order.push(script);
+        if (script === 'deploy:handover') {
+          writeFileSync(
+            manifestFile,
+            JSON.stringify({ address: handoverAddress, chainId: 31337, genesisHash, abi: [] }),
+          );
+        } else if (script === 'deploy:legacy:handover') {
+          writeFileSync(
+            legacyManifestFile,
+            JSON.stringify({
+              address: legacyAddress,
+              rpcUrl: 'http://127.0.0.1:18545',
+              chainId: 31337,
+              abi: [{ type: 'function', name: 'getStats' }],
+            }),
+          );
+        } else if (script === 'build') {
+          legacyVisibleAtBuild = JSON.parse(readFileSync(legacyManifestFile, 'utf8'));
+        }
+      },
+    });
+
+    assert.deepEqual(order, ['deploy:handover', 'deploy:legacy:handover', 'build']);
+    assert.equal(legacyVisibleAtBuild?.address, legacyAddress);
+    assert.equal(legacyVisibleAtBuild?.rpcUrl, 'http://127.0.0.1:18545');
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

@@ -22,6 +22,7 @@ async function rpc(method, params = []) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      signal: AbortSignal.timeout(10000),
     });
   } catch (error) {
     throw new Error(`无法连接本地链节点 ${rpcUrl}。请先在 GoLand 启动 Handover 1 - Chain。(${error.message})`);
@@ -98,61 +99,71 @@ function demoEnvSettings(existing, overrides = {}) {
   ];
 }
 
-async function prepare() {
-  // GoLand starts this entry point as an npm run configuration.
-  const npm = process.env.npm_execpath;
-  if (!npm) throw new Error('请通过 GoLand 的 Handover 2 - Prepare 或 npm run demo:handover:prepare 启动。');
-  const run = (script) => execFileSync(process.execPath, [npm, 'run', script], {
-    cwd: root,
+async function prepare(deps = {}) {
+  const rootDir = deps.rootDir || root;
+  const manifestFile = deps.manifestFile || manifest;
+  const legacyManifest = deps.legacyManifestFile || path.join(rootDir, 'src', 'deployment.json');
+  const envFile = deps.envFile || path.join(rootDir, 'backend', '.env');
+  const rpcCall = deps.rpcCall || rpc;
+  const log = deps.log || ((message) => console.log(message));
+  const npm = deps.npmExecpath ?? process.env.npm_execpath;
+  if (!deps.runScript && !npm) {
+    throw new Error('请通过 GoLand 的 Handover 2 - Prepare 或 npm run demo:handover:prepare 启动。');
+  }
+  const run = deps.runScript || ((script) => execFileSync(process.execPath, [npm, 'run', script], {
+    cwd: rootDir,
     stdio: 'inherit',
     env: {
       ...process.env,
       HANDOVER_RPC_URL: rpcUrl,
-      HANDOVER_DEPLOYMENT_FILE: manifest,
+      HANDOVER_DEPLOYMENT_FILE: manifestFile,
       HANDOVER_ADMIN_ADDRESS: '',
       HANDOVER_ANCHOR_ADDRESS: '',
       CHAIN_NAME: 'ChainProof 本地联合网络',
     },
-  });
+  }));
 
-  const chainId = await rpc('eth_chainId');
-  const genesis = await rpc('eth_getBlockByNumber', ['0x0', false]);
+  const [chainId, genesis] = await Promise.all([
+    rpcCall('eth_chainId'),
+    rpcCall('eth_getBlockByNumber', ['0x0', false]),
+  ]);
   if (!genesis?.hash) throw new Error('无法读取本地链创世区块。');
 
-  let deployment = await reusableHandover(manifest, genesis.hash, chainId);
+  let deployment = await reusableHandover(manifestFile, genesis.hash, chainId, rpcCall);
   if (deployment) {
-    console.log(`复用本次链上已部署的 PublicationRegistry：${deployment.address}`);
+    log(`复用本次链上已部署的 PublicationRegistry：${deployment.address}`);
   } else {
     run('deploy:handover');
-    deployment = JSON.parse(readFileSync(manifest, 'utf8'));
+    deployment = JSON.parse(readFileSync(manifestFile, 'utf8'));
   }
-  run('build');
 
-  writeFileSync(path.join(path.dirname(manifest), 'PublicationRegistry.abi'), JSON.stringify(deployment.abi, null, 2) + '\n');
-  writeFileSync(path.join(path.dirname(manifest), 'trust-demo.json'), JSON.stringify({ ...deployment, sender, receiver }, null, 2) + '\n');
+  writeFileSync(path.join(path.dirname(manifestFile), 'PublicationRegistry.abi'), JSON.stringify(deployment.abi, null, 2) + '\n');
+  writeFileSync(path.join(path.dirname(manifestFile), 'trust-demo.json'), JSON.stringify({ ...deployment, sender, receiver }, null, 2) + '\n');
 
   // 同一节点也部署单方成果留证模块，默认总览与版本交接共享一个 RPC 和本地后端。
-  const legacyManifest = path.join(root, 'src', 'deployment.json');
-  let legacy = await reusableLegacy(legacyManifest, deployment.address, chainId);
+  // 必须在前端 build 之前完成两套合约部署与 src/deployment.json 落盘（闭环 KI-13），
+  // 确保首次构建出的 dist 已内嵌最新合约地址与 RPC。
+  let legacy = await reusableLegacy(legacyManifest, deployment.address, chainId, rpcCall);
   if (legacy) {
-    console.log(`复用本次链上已部署的成果留证合约：${legacy.address}`);
+    log(`复用本次链上已部署的成果留证合约：${legacy.address}`);
   } else {
     run('deploy:legacy:handover');
     legacy = JSON.parse(readFileSync(legacyManifest, 'utf8'));
   }
 
-  const envFile = path.join(root, 'backend', '.env');
+  run('build');
+
   let existing = '';
   try { existing = readFileSync(envFile, 'utf8'); } catch {}
   writeFileSync(envFile, mergeEnv(existing, demoEnvSettings(existing)), { mode: 0o600 });
-  console.log('已准备统一的本地演示配置，保留已有数据库地址和 JWT 密钥。');
-  console.log(`统一 RPC：${rpcUrl} · 成果留证合约：${legacy.address} · 版本交接合约：${deployment.address}`);
-  console.log('Remix 可选版本合约 ABI：handover-deployments/PublicationRegistry.abi');
-  console.log('使用默认演示钱包时，独立核验可选 handover-deployments/trust-demo.json。');
-  console.log('请保持节点运行，在 GoLand 启动 Handover 3 - Backend。');
+  log('已准备统一的本地演示配置，保留已有数据库地址和 JWT 密钥。');
+  log(`统一 RPC：${rpcUrl} · 成果留证合约：${legacy.address} · 版本交接合约：${deployment.address}`);
+  log('Remix 可选版本合约 ABI：handover-deployments/PublicationRegistry.abi');
+  log('使用默认演示钱包时，独立核验可选 handover-deployments/trust-demo.json。');
+  log('请保持节点运行，在 GoLand 启动 Handover 3 - Backend。');
 }
 
-module.exports = { demoEnvSettings, envValue, mergeEnv, reusableHandover, reusableLegacy };
+module.exports = { demoEnvSettings, envValue, mergeEnv, prepare, reusableHandover, reusableLegacy };
 
 if (require.main === module) {
   prepare().catch((error) => {
