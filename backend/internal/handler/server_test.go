@@ -64,19 +64,17 @@ func newTestServer(t *testing.T, teacherAddress string) (*Server, *gorm.DB, conf
 		IndexerEnabled:   false,
 		IndexerInterval:  time.Second,
 	}
-	db, err := database.Open(cfg.DatabaseDSN)
+	handles, err := database.OpenPair(cfg.DatabaseDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if sqlDB, err := db.DB(); err == nil {
-			_, _ = sqlDB.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
-			_ = sqlDB.Close()
-		}
+		_ = handles.Close()
 	})
 
-	server := New(cfg, db, auth.NewManager(cfg.JWTSecret, cfg.JWTExpiry), nil)
-	return server, db, cfg
+	server := NewWithReadDB(cfg, handles.Write, handles.Read, auth.NewManager(cfg.JWTSecret, cfg.JWTExpiry), nil)
+	t.Cleanup(server.Close)
+	return server, handles.Write, cfg
 }
 
 func performJSON(t *testing.T, router http.Handler, method, path string, body interface{}, token string) *httptest.ResponseRecorder {

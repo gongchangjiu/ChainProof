@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -38,10 +39,11 @@ func main() {
 		log.Printf("redis rate limit enabled: addr=%s db=%d", cfg.RedisAddr, cfg.RedisDB)
 		defer handler.CloseRedisRateLimit()
 	}
-	db, err := database.Open(cfg.DatabaseDSN)
+	dbHandles, err := database.OpenPair(cfg.DatabaseDSN)
 	if err != nil {
 		log.Fatalf("open database: %v", err)
 	}
+	db := dbHandles.Write
 
 	jwtManager := auth.NewManager(cfg.JWTSecret, cfg.JWTExpiry)
 
@@ -65,21 +67,25 @@ func main() {
 		} else {
 			chainClient = client
 			chainReader = client
-			defer chainClient.Close()
 			log.Printf("chain connected: rpc=%s contract=%s", cfg.ChainRPCURL, cfg.ContractAddress)
 		}
 	}
 
 	bootstrapUsers(db, cfg, chainReader)
 
-	server := handler.New(cfg, db, jwtManager, chainReader)
+	server := handler.NewWithReadDB(cfg, dbHandles.Write, dbHandles.Read, jwtManager, chainReader)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	var indexerWG sync.WaitGroup
 	if chainReader != nil && cfg.IndexerEnabled {
 		indexer := chain.NewIndexer(chainReader, db, cfg.IndexerInterval)
-		go indexer.Run(ctx)
+		indexerWG.Add(1)
+		go func() {
+			defer indexerWG.Done()
+			indexer.Run(ctx)
+		}()
 		log.Printf("chain indexer started: interval=%s", cfg.IndexerInterval)
 	}
 
@@ -101,10 +107,20 @@ func main() {
 	<-quit
 	log.Println("shutting down...")
 
-	cancel()
+	// 严格停机顺序：停 HTTP -> 停并等待 Indexer -> 刷审计并关闭 Server -> 关数据库 -> 关链客户端
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
 	_ = httpServer.Shutdown(shutdownCtx)
+
+	cancel()
+	indexerWG.Wait()
+	server.Close()
+	if err := dbHandles.Close(); err != nil {
+		log.Printf("close database failed: %v", err)
+	}
+	if chainClient != nil {
+		chainClient.Close()
+	}
 }
 
 func bootstrapUsers(db *gorm.DB, cfg config.Config, chainReader chain.Reader) {

@@ -21,7 +21,7 @@ type createAssignmentRequest struct {
 }
 
 func (s *Server) listAssignments(c *gin.Context) {
-	query := s.db.Model(&model.Assignment{})
+	query := s.readDB.Model(&model.Assignment{})
 
 	if courseID := strings.TrimSpace(c.Query("courseId")); courseID != "" {
 		query = query.Where("course_id = ?", courseID)
@@ -128,7 +128,7 @@ func (s *Server) getAssignment(c *gin.Context) {
 	}
 
 	var assignment model.Assignment
-	if err := s.db.First(&assignment, id).Error; err != nil {
+	if err := s.readDB.First(&assignment, id).Error; err != nil {
 		fail(c, http.StatusNotFound, 40401, "成果任务不存在")
 		return
 	}
@@ -138,9 +138,10 @@ func (s *Server) getAssignment(c *gin.Context) {
 		Late      int64
 		Duplicate int64
 	}
-	s.db.Model(&model.Submission{}).Where("assignment_id = ?", id).Count(&counts.Total)
-	s.db.Model(&model.Submission{}).Where("assignment_id = ? AND late = ?", id, true).Count(&counts.Late)
-	s.db.Model(&model.Submission{}).Where("assignment_id = ? AND duplicate = ?", id, true).Count(&counts.Duplicate)
+	s.readDB.Model(&model.Submission{}).
+		Select("COUNT(*) AS total, COALESCE(SUM(CASE WHEN late = 1 THEN 1 ELSE 0 END), 0) AS late, COALESCE(SUM(CASE WHEN duplicate = 1 THEN 1 ELSE 0 END), 0) AS duplicate").
+		Where("assignment_id = ?", id).
+		Scan(&counts)
 
 	respondOK(c, gin.H{
 		"assignment": assignment,
@@ -255,7 +256,7 @@ func (s *Server) listAssignmentSubmissions(c *gin.Context) {
 	}
 
 	user, _ := currentUser(c)
-	query := s.db.Model(&model.Submission{}).Where("assignment_id = ?", id)
+	query := s.readDB.Model(&model.Submission{}).Where("assignment_id = ?", id)
 	if user.Role == "student" {
 		query = query.Where("user_id = ?", user.ID)
 	}

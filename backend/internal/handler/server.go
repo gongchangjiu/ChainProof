@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -33,6 +35,7 @@ type roleCacheEntry struct {
 type Server struct {
 	cfg      config.Config
 	db       *gorm.DB
+	readDB   *gorm.DB
 	jwt      *auth.Manager
 	chain    chain.Reader
 	router   *gin.Engine
@@ -40,19 +43,53 @@ type Server struct {
 
 	roleCacheMu sync.Mutex
 	roleCache   map[string]roleCacheEntry
+
+	auditMu      sync.RWMutex
+	auditClosed  bool
+	auditCh      chan model.AuditLog
+	auditFlushCh chan chan struct{}
+	auditDone    chan struct{}
+	closeOnce    sync.Once
+
+	manifestEntriesBackfilled atomic.Bool
 }
 
 func New(cfg config.Config, db *gorm.DB, jwtManager *auth.Manager, chainReader chain.Reader) *Server {
+	return NewWithReadDB(cfg, db, db, jwtManager, chainReader)
+}
+
+func NewWithReadDB(cfg config.Config, writeDB, readDB *gorm.DB, jwtManager *auth.Manager, chainReader chain.Reader) *Server {
+	if readDB == nil {
+		readDB = writeDB
+	}
+	if strings.TrimSpace(cfg.UploadDir) != "" {
+		if err := os.MkdirAll(cfg.UploadDir, 0o755); err != nil {
+			log.Printf("create upload dir %s failed: %v", cfg.UploadDir, err)
+		}
+	}
 	server := &Server{
 		cfg:       cfg,
-		db:        db,
+		db:        writeDB,
+		readDB:    readDB,
 		jwt:       jwtManager,
 		chain:     chainReader,
 		handover:  newHandoverAPI(cfg),
 		roleCache: make(map[string]roleCacheEntry),
 	}
+	server.backfillManifestEntries()
+	server.startAuditWorker()
 	server.router = server.routes()
 	return server
+}
+
+// Close 幂等关闭后台异步审计协程并释放内部连接资源。
+func (s *Server) Close() {
+	if s == nil {
+		return
+	}
+	s.closeOnce.Do(func() {
+		s.closeAuditWorker()
+	})
 }
 
 func (s *Server) Router() *gin.Engine {
@@ -151,13 +188,15 @@ func (s *Server) serveWeb(router *gin.Engine) {
 	}
 
 	indexPath := filepath.Join(s.cfg.WebDir, "index.html")
-	if info, err := os.Stat(indexPath); err != nil || info.IsDir() {
+	if _, err := os.Stat(indexPath); err != nil {
 		log.Printf("web ui disabled: %s not found (run npm run build)", indexPath)
 		return
 	}
 
 	router.Static("/assets", filepath.Join(s.cfg.WebDir, "assets"))
-	router.StaticFile("/", indexPath)
+	router.GET("/", func(c *gin.Context) {
+		c.File(indexPath)
+	})
 	router.NoRoute(func(c *gin.Context) {
 		if strings.HasPrefix(c.Request.URL.Path, "/api/") || c.Request.URL.Path == "/health" {
 			fail(c, http.StatusNotFound, 40401, "接口不存在")
@@ -169,10 +208,13 @@ func (s *Server) serveWeb(router *gin.Engine) {
 }
 
 func requestIDMiddleware() gin.HandlerFunc {
+	prefixBuf := make([]byte, 4)
+	_, _ = rand.Read(prefixBuf)
+	prefix := hex.EncodeToString(prefixBuf) + "-"
+	var seq atomic.Uint64
+
 	return func(c *gin.Context) {
-		buffer := make([]byte, 8)
-		_, _ = rand.Read(buffer)
-		requestID := hex.EncodeToString(buffer)
+		requestID := prefix + strconv.FormatUint(seq.Add(1), 36)
 		c.Set(contextRequestID, requestID)
 		c.Header("X-Request-ID", requestID)
 		c.Next()
@@ -220,11 +262,11 @@ func (s *Server) authRequired() gin.HandlerFunc {
 			return
 		}
 
-		var user model.User
-		if err := s.db.First(&user, claims.UserID).Error; err != nil {
-			fail(c, http.StatusUnauthorized, 40101, "用户不存在")
-			return
-		}
+			var user model.User
+			if err := s.readDB.First(&user, claims.UserID).Error; err != nil {
+				fail(c, http.StatusUnauthorized, 40101, "用户不存在")
+				return
+			}
 		if user.Status != "" && user.Status != "active" {
 			fail(c, http.StatusForbidden, 40301, "账户已被禁用")
 			return
@@ -280,28 +322,4 @@ func requestID(c *gin.Context) string {
 	value, _ := c.Get(contextRequestID)
 	id, _ := value.(string)
 	return id
-}
-
-func (s *Server) audit(c *gin.Context, action, targetType, targetID string, detail interface{}) {
-	actorID := uint(0)
-	if user, ok := currentUser(c); ok {
-		actorID = user.ID
-	}
-
-	detailJSON := ""
-	if detail != nil {
-		if encoded, err := jsonMarshal(detail); err == nil {
-			detailJSON = encoded
-		}
-	}
-
-	_ = s.db.Create(&model.AuditLog{
-		ActorID:    actorID,
-		Action:     action,
-		TargetType: targetType,
-		TargetID:   targetID,
-		DetailJSON: detailJSON,
-		IP:         c.ClientIP(),
-		CreatedAt:  time.Now(),
-	}).Error
 }

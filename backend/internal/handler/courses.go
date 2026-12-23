@@ -17,7 +17,7 @@ type createCourseRequest struct {
 
 func (s *Server) listCourses(c *gin.Context) {
 	var courses []model.Course
-	if err := s.db.Order("id DESC").Find(&courses).Error; err != nil {
+	if err := s.readDB.Order("id DESC").Find(&courses).Error; err != nil {
 		fail(c, http.StatusInternalServerError, 50001, "查询研究项目失败")
 		return
 	}
@@ -32,7 +32,7 @@ func (s *Server) getCourse(c *gin.Context) {
 	}
 
 	var course model.Course
-	if err := s.db.First(&course, id).Error; err != nil {
+	if err := s.readDB.First(&course, id).Error; err != nil {
 		fail(c, http.StatusNotFound, 40401, "研究项目不存在")
 		return
 	}
