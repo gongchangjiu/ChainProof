@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -45,6 +46,8 @@ type Server struct {
 	roleCacheMu sync.Mutex
 	roleCache   map[string]roleCacheEntry
 
+	chainCache *chainReadCache
+
 	auditMu      sync.RWMutex
 	auditClosed  bool
 	auditCh      chan model.AuditLog
@@ -69,18 +72,64 @@ func NewWithReadDB(cfg config.Config, writeDB, readDB *gorm.DB, jwtManager *auth
 		}
 	}
 	server := &Server{
-		cfg:       cfg,
-		db:        writeDB,
-		readDB:    readDB,
-		jwt:       jwtManager,
-		chain:     chainReader,
-		handover:  newHandoverAPI(cfg),
-		roleCache: make(map[string]roleCacheEntry),
+		cfg:        cfg,
+		db:         writeDB,
+		readDB:     readDB,
+		jwt:        jwtManager,
+		chain:      chainReader,
+		handover:   newHandoverAPI(cfg),
+		roleCache:  make(map[string]roleCacheEntry),
+		chainCache: newChainReadCache(),
 	}
 	server.backfillManifestEntries()
 	server.startAuditWorker()
 	server.router = server.routes()
 	return server
+}
+
+// ResetChainCaches 在链发生重置或分叉重建时清空所有链上只读缓存，避免返回陈旧链状态。
+func (s *Server) ResetChainCaches() {
+	if s == nil {
+		return
+	}
+	if s.chainCache != nil {
+		s.chainCache.Reset()
+	}
+	s.roleCacheMu.Lock()
+	clear(s.roleCache)
+	s.roleCacheMu.Unlock()
+}
+
+// UpdateChainCheckpoint 同步 Indexer 已持久化的最新检查点区块高度，供安全缓存判断区块确认状态。
+func (s *Server) UpdateChainCheckpoint(block uint64) {
+	if s == nil || s.chainCache == nil {
+		return
+	}
+	s.chainCache.SetCheckpointBlock(block)
+}
+
+// UpdateChainCheckpointState 同步 Indexer 最新检查点高度与规范区块哈希，供读路径做轻量链身份自检。
+func (s *Server) UpdateChainCheckpointState(block uint64, hash string) {
+	if s == nil || s.chainCache == nil {
+		return
+	}
+	s.chainCache.SetCheckpointState(block, hash)
+}
+
+// isChainBlockConfirmed 仅在 Indexer 启用、区块已被检查点覆盖且链上确认深度达到 confirmedFinalityBlocks 时返回 true。
+func (s *Server) isChainBlockConfirmed(ctx context.Context, recordBlock uint64) bool {
+	if s == nil || s.chain == nil || s.chainCache == nil || !s.cfg.IndexerEnabled || recordBlock == 0 {
+		return false
+	}
+	cpBlock := s.chainCache.CheckpointBlock()
+	if cpBlock == 0 || recordBlock > cpBlock {
+		return false
+	}
+	latest, err := s.chainCache.LatestBlock(ctx, s.chain)
+	if err != nil {
+		return false
+	}
+	return latest >= recordBlock+confirmedFinalityBlocks
 }
 
 // Close 幂等关闭后台异步审计协程并释放内部连接资源。
@@ -90,6 +139,9 @@ func (s *Server) Close() {
 	}
 	s.closeOnce.Do(func() {
 		s.closeAuditWorker()
+		if s.handover != nil {
+			s.handover.close()
+		}
 	})
 }
 

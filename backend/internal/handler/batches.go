@@ -11,6 +11,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/gin-gonic/gin"
+	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 
 	"chainproof/backend/internal/chain"
@@ -234,6 +235,7 @@ func (s *Server) confirmBatch(c *gin.Context) {
 		return
 	}
 
+	cacheGen := s.chainCache.Generation()
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
 	defer cancel()
 
@@ -327,6 +329,11 @@ func (s *Server) confirmBatch(c *gin.Context) {
 		return
 	}
 
+	// 仅当批次区块已被 Indexer 检查点覆盖且达确认深度时才写入缓存，避免浅层/检查点后回滚造成误判。
+	if batch.BlockNumber > 0 && s.isChainBlockConfirmed(c.Request.Context(), batch.BlockNumber) {
+		s.chainCache.RememberConfirmedBatchRoot(cacheGen, batch.ChainBatchID, batch.Root)
+	}
+
 	s.audit(c, "batch.confirm", "batch", uintToString(batch.ID), gin.H{
 		"chainBatchId": batch.ChainBatchID,
 		"root":         batch.Root,
@@ -355,31 +362,37 @@ func validateManifestEntries(ctx context.Context, reader submissionReader, items
 		seen[item.SubmissionID] = struct{}{}
 	}
 
-	for _, entry := range items {
-		onChain, err := reader.SubmissionByID(ctx, entry.SubmissionID)
-		if err != nil {
-			return fmt.Errorf("读取链上留证记录 #%d 失败: %w", entry.SubmissionID, err)
-		}
-		if onChain == nil {
-			return fmt.Errorf("清单条目 #%d 不是链上真实留证记录", entry.SubmissionID)
-		}
-		if onChain.AssignmentID != entry.AssignmentID {
-			return fmt.Errorf("清单条目 #%d 的成果任务编号与链上不一致", entry.SubmissionID)
-		}
-		if !strings.EqualFold(onChain.FileHash, entry.FileHash) {
-			return fmt.Errorf("清单条目 #%d 的文件哈希与链上不一致", entry.SubmissionID)
-		}
-		if !strings.EqualFold(onChain.Submitter, entry.Submitter) {
-			return fmt.Errorf("清单条目 #%d 的留证者与链上不一致", entry.SubmissionID)
-		}
-		if onChain.Timestamp != entry.Timestamp {
-			return fmt.Errorf("清单条目 #%d 的时间戳与链上不一致", entry.SubmissionID)
-		}
-		if entry.FileName != "" && onChain.FileName != entry.FileName {
-			return fmt.Errorf("清单条目 #%d 的文件名与链上不一致", entry.SubmissionID)
-		}
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(12)
+	for _, item := range items {
+		entry := item
+		g.Go(func() error {
+			onChain, err := reader.SubmissionByID(gctx, entry.SubmissionID)
+			if err != nil {
+				return fmt.Errorf("读取链上留证记录 #%d 失败: %w", entry.SubmissionID, err)
+			}
+			if onChain == nil {
+				return fmt.Errorf("清单条目 #%d 不是链上真实留证记录", entry.SubmissionID)
+			}
+			if onChain.AssignmentID != entry.AssignmentID {
+				return fmt.Errorf("清单条目 #%d 的成果任务编号与链上不一致", entry.SubmissionID)
+			}
+			if !strings.EqualFold(onChain.FileHash, entry.FileHash) {
+				return fmt.Errorf("清单条目 #%d 的文件哈希与链上不一致", entry.SubmissionID)
+			}
+			if !strings.EqualFold(onChain.Submitter, entry.Submitter) {
+				return fmt.Errorf("清单条目 #%d 的留证者与链上不一致", entry.SubmissionID)
+			}
+			if onChain.Timestamp != entry.Timestamp {
+				return fmt.Errorf("清单条目 #%d 的时间戳与链上不一致", entry.SubmissionID)
+			}
+			if entry.FileName != "" && onChain.FileName != entry.FileName {
+				return fmt.Errorf("清单条目 #%d 的文件名与链上不一致", entry.SubmissionID)
+			}
+			return nil
+		})
 	}
-	return nil
+	return g.Wait()
 }
 
 func (s *Server) listBatches(c *gin.Context) {
@@ -507,7 +520,13 @@ func (s *Server) verifyBatch(c *gin.Context) {
 	}
 
 	valid := false
-	if s.chain != nil {
+	proofLenValid := batch.Count <= 0 || len(proof) == expectedMerkleProofLen(batch.Count)
+	if !proofLenValid {
+		valid = false
+	} else if s.chain != nil &&
+		!(s.chainCache.IsConfirmedBatchRoot(batch.ChainBatchID, batch.Root) &&
+			s.chainCache.EnsureChainAnchorFresh(c.Request.Context(), s.chain)) {
+		cacheGen := s.chainCache.Generation()
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 		defer cancel()
 		result, err := s.chain.VerifyBatchProof(ctx, batch.ChainBatchID, leaf, proof)
@@ -516,6 +535,16 @@ func (s *Server) verifyBatch(c *gin.Context) {
 			return
 		}
 		valid = result
+		// 仅当链上验真通过、本地 batch.Root 也能折叠出同一证明，且批次区块已被检查点覆盖并达确认深度时才缓存。
+		if valid && batch.BlockNumber > 0 && s.isChainBlockConfirmed(c.Request.Context(), batch.BlockNumber) {
+			proofHashes := make([]common.Hash, len(proof))
+			for i, item := range proof {
+				proofHashes[i] = common.HexToHash(item)
+			}
+			if merkle.Verify(common.HexToHash(batch.Root), common.HexToHash(leaf), proofHashes) {
+				s.chainCache.RememberConfirmedBatchRoot(cacheGen, batch.ChainBatchID, batch.Root)
+			}
+		}
 	} else {
 		proofHashes := make([]common.Hash, len(proof))
 		for i, item := range proof {

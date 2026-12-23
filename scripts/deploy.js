@@ -11,6 +11,9 @@ async function main() {
   const Registry = await hre.ethers.getContractFactory("SubmissionRegistry");
   const registry = await Registry.deploy();
   await registry.waitForDeployment();
+  const deployTx = registry.deploymentTransaction();
+  const deployReceipt = deployTx ? await deployTx.wait() : null;
+  const genesisBlock = await hre.ethers.provider.getBlock(0);
 
   const address = await registry.getAddress();
   console.log("合约地址:", address);
@@ -39,6 +42,9 @@ async function main() {
     network: hre.network.name,
     chainName,
     rpcUrl: hre.network.config.url || "http://127.0.0.1:8545",
+    deploymentBlock: deployReceipt ? Number(deployReceipt.blockNumber) : 0,
+    deploymentBlockHash: deployReceipt ? deployReceipt.blockHash : "",
+    genesisHash: genesisBlock ? genesisBlock.hash : "",
     deployedAt: new Date().toISOString(),
     teacherRole,
     studentRole,

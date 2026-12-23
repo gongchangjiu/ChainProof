@@ -7,10 +7,13 @@ import (
 )
 
 type Deployment struct {
-	Address string          `json:"address"`
-	ChainID int64           `json:"chainId"`
-	RPCURL  string          `json:"rpcUrl"`
-	ABI     json.RawMessage `json:"abi"`
+	Address         string          `json:"address"`
+	ChainID         int64           `json:"chainId"`
+	RPCURL          string          `json:"rpcUrl"`
+	DeploymentBlock     uint64          `json:"deploymentBlock,omitempty"`
+	DeploymentBlockHash string          `json:"deploymentBlockHash,omitempty"`
+	GenesisHash         string          `json:"genesisHash,omitempty"`
+	ABI             json.RawMessage `json:"abi"`
 }
 
 func LoadDeployment(path string) (*Deployment, error) {

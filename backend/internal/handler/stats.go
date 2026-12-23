@@ -41,7 +41,7 @@ func (s *Server) statsOverview(c *gin.Context) {
 	if s.chain != nil {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
 		defer cancel()
-		if chainStats, err := s.chain.Stats(ctx); err == nil {
+		if chainStats, err := s.chainCache.Stats(ctx, s.chain); err == nil {
 			payload["chain"] = chainStats
 		} else {
 			payload["chainError"] = err.Error()

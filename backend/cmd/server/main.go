@@ -86,6 +86,13 @@ func main() {
 	var indexerWG sync.WaitGroup
 	if chainReader != nil && cfg.IndexerEnabled {
 		indexer := chain.NewIndexer(chainReader, db, cfg.IndexerInterval)
+		startCtx, startCancel := context.WithTimeout(ctx, 5*time.Second)
+		if shouldUseDeploymentStartBlock(startCtx, cfg.ContractAddress, deployment, chainReader) {
+			indexer.SetStartBlock(deployment.DeploymentBlock)
+		}
+		startCancel()
+		indexer.SetOnReset(server.ResetChainCaches)
+		indexer.SetOnCheckpointState(server.UpdateChainCheckpointState)
 		indexerWG.Add(1)
 		go func() {
 			defer indexerWG.Done()
@@ -146,6 +153,45 @@ func main() {
 	if chainClient != nil {
 		chainClient.Close()
 	}
+}
+
+// shouldUseDeploymentStartBlock 仅在合约地址、链 ID、创世块哈希与部署块哈希全部存在且与链上严格一致时才启用 DeploymentBlock 起点，
+// 任何身份字段缺失或无法验证时一律回退从 0 扫描，防止覆盖合约、切换测试链或部署块过期时漏扫早期历史事件。
+func shouldUseDeploymentStartBlock(ctx context.Context, contractAddress string, deployment *chain.Deployment, reader chain.Reader) bool {
+	if deployment == nil || deployment.DeploymentBlock == 0 || reader == nil {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(contractAddress), strings.TrimSpace(deployment.Address)) {
+		return false
+	}
+	if deployment.ChainID <= 0 {
+		return false
+	}
+	genesis := strings.TrimSpace(deployment.GenesisHash)
+	if genesis == "" {
+		return false
+	}
+	deployBlockHash := strings.TrimSpace(deployment.DeploymentBlockHash)
+	if deployBlockHash == "" {
+		return false
+	}
+	idReader, ok := reader.(chain.ChainIDReader)
+	if !ok {
+		return false
+	}
+	chainID, err := idReader.ChainID(ctx)
+	if err != nil || chainID == nil || !chainID.IsInt64() || chainID.Int64() != deployment.ChainID {
+		return false
+	}
+	actualGenesis, err := reader.BlockHash(ctx, 0)
+	if err != nil || !strings.EqualFold(strings.TrimSpace(actualGenesis), genesis) {
+		return false
+	}
+	actualDeployBlockHash, err := reader.BlockHash(ctx, deployment.DeploymentBlock)
+	if err != nil || !strings.EqualFold(strings.TrimSpace(actualDeployBlockHash), deployBlockHash) {
+		return false
+	}
+	return true
 }
 
 func bootstrapUsers(db *gorm.DB, cfg config.Config, chainReader chain.Reader) {

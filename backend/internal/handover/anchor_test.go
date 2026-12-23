@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"math/big"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -82,9 +85,10 @@ type anchorRPCCall struct {
 }
 
 type anchorRPCFixture struct {
-	t          *testing.T
-	chainID    hexutil.Uint64
-	blocks     map[hexutil.Uint64]*anchorRPCBlock
+	t            *testing.T
+	chainID      hexutil.Uint64
+	chainIDCalls atomic.Int32
+	blocks       map[hexutil.Uint64]*anchorRPCBlock
 	receipts   map[common.Hash]*types.Receipt
 	state      hexutil.Bytes
 	checked    atomic.Bool
@@ -152,7 +156,10 @@ func newAnchorRPCFixture(t *testing.T) *anchorRPCFixture {
 	}
 }
 
-func (f *anchorRPCFixture) ChainId() hexutil.Uint64 { return f.chainID }
+func (f *anchorRPCFixture) ChainId() hexutil.Uint64 {
+	f.chainIDCalls.Add(1)
+	return f.chainID
+}
 
 func (f *anchorRPCFixture) GetBlockByNumber(number hexutil.Uint64, full bool) *anchorRPCBlock {
 	block := f.blocks[number]
@@ -253,3 +260,140 @@ func TestConfirmAnchor(t *testing.T) {
 		})
 	}
 }
+
+func TestAnchorConfirmerReusesMetadataAndResetsOnError(t *testing.T) {
+	fixture := newAnchorRPCFixture(t)
+	server := rpc.NewServer()
+	if err := server.RegisterName("eth", fixture); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Stop)
+	httpServer := httptest.NewServer(server)
+	t.Cleanup(httpServer.Close)
+
+	confirmer := NewAnchorConfirmer(httpServer.URL, fixture.deployment)
+	t.Cleanup(confirmer.Close)
+
+	if _, err := confirmer.Confirm(t.Context(), fixture.batchID, fixture.root, fixture.count, fixture.anchorTx); err != nil {
+		t.Fatalf("first Confirm failed: %v", err)
+	}
+	if _, err := confirmer.Confirm(t.Context(), fixture.batchID, fixture.root, fixture.count, fixture.anchorTx); err != nil {
+		t.Fatalf("second Confirm failed: %v", err)
+	}
+	if calls := fixture.chainIDCalls.Load(); calls != 1 {
+		t.Fatalf("expected cached deployment metadata to call eth_chainId once, got %d", calls)
+	}
+
+	// 1. 确定性业务错误（txHash 不存在 / ethereum.NotFound 或参数不匹配）不应销毁健康的共享连接
+	if _, err := confirmer.Confirm(t.Context(), fixture.batchID, fixture.root, fixture.count, common.HexToHash("0xdead")); err == nil {
+		t.Fatal("expected error for missing anchor receipt")
+	}
+	if _, err := confirmer.Confirm(t.Context(), fixture.batchID, common.HexToHash("0x99"), fixture.count, fixture.anchorTx); err == nil {
+		t.Fatal("expected error for mismatched root")
+	}
+	if _, err := confirmer.Confirm(t.Context(), fixture.batchID, fixture.root, fixture.count, fixture.anchorTx); err != nil {
+		t.Fatalf("Confirm after deterministic business errors failed: %v", err)
+	}
+	if calls := fixture.chainIDCalls.Load(); calls != 1 {
+		t.Fatalf("deterministic business errors must not invalidate shared client; eth_chainId calls = %d, want 1", calls)
+	}
+
+	// 2. 链重组导致部署块校验失败时，必须失效共享连接并在恢复后重新校验部署元数据
+	fixture.reorg = true
+	if _, err := confirmer.Confirm(t.Context(), fixture.batchID, fixture.root, fixture.count, fixture.anchorTx); err == nil {
+		t.Fatal("expected error when deployment block changes during check")
+	}
+	fixture.reorg = false
+	fixture.checked.Store(false)
+	if _, err := confirmer.Confirm(t.Context(), fixture.batchID, fixture.root, fixture.count, fixture.anchorTx); err != nil {
+		t.Fatalf("recovery Confirm failed: %v", err)
+	}
+	if calls := fixture.chainIDCalls.Load(); calls != 2 {
+		t.Fatalf("expected eth_chainId re-verified after canonical block error invalidation, got %d", calls)
+	}
+}
+
+func TestAnchorConfirmerConcurrentErrorDoesNotAbortInFlight(t *testing.T) {
+	fixture := newAnchorRPCFixture(t)
+	server := rpc.NewServer()
+	if err := server.RegisterName("eth", fixture); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Stop)
+
+	inFlightStarted := make(chan struct{})
+	releaseInFlight := make(chan struct{})
+	var delayedOnce sync.Once
+	var armDelay atomic.Bool
+	var failNextReceipt atomic.Bool
+
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var buf bytes.Buffer
+		_, _ = buf.ReadFrom(r.Body)
+		r.Body.Close()
+		payload := buf.Bytes()
+		r.Body = http.NoBody
+		if bytes.Contains(payload, []byte("eth_getTransactionReceipt")) && failNextReceipt.CompareAndSwap(true, false) {
+			http.Error(w, "upstream rpc error", http.StatusBadGateway)
+			return
+		}
+		if armDelay.Load() && bytes.Contains(payload, []byte("eth_call")) {
+			delayedOnce.Do(func() {
+				close(inFlightStarted)
+				select {
+				case <-releaseInFlight:
+				case <-time.After(3 * time.Second):
+				}
+			})
+		}
+		r.Body = ioNopCloser(bytes.NewReader(payload))
+		server.ServeHTTP(w, r)
+	}))
+	t.Cleanup(httpServer.Close)
+
+	confirmer := NewAnchorConfirmer(httpServer.URL, fixture.deployment)
+	t.Cleanup(confirmer.Close)
+
+	// 预热共享连接
+	if _, err := confirmer.Confirm(t.Context(), fixture.batchID, fixture.root, fixture.count, fixture.anchorTx); err != nil {
+		t.Fatalf("warmup Confirm failed: %v", err)
+	}
+
+	// 启动慢请求 B（将停在 eth_call）
+	armDelay.Store(true)
+	slowErrCh := make(chan error, 1)
+	go func() {
+		_, err := confirmer.Confirm(t.Context(), fixture.batchID, fixture.root, fixture.count, fixture.anchorTx)
+		slowErrCh <- err
+	}()
+
+	<-inFlightStarted
+
+	// 并发请求 A 遇到上游 HTTP 502 传输故障触发 invalidate，不能关闭正在被请求 B 使用的 client
+	failNextReceipt.Store(true)
+	if _, err := confirmer.Confirm(t.Context(), fixture.batchID, fixture.root, fixture.count, fixture.anchorTx); err == nil {
+		t.Fatal("expected error for upstream 502")
+	}
+
+	close(releaseInFlight)
+
+	if err := <-slowErrCh; err != nil {
+		t.Fatalf("in-flight Confirm was aborted by concurrent error invalidation: %v", err)
+	}
+	if _, err := confirmer.Confirm(t.Context(), fixture.batchID, fixture.root, fixture.count, fixture.anchorTx); err != nil {
+		t.Fatalf("subsequent Confirm after reconnect failed: %v", err)
+	}
+	if calls := fixture.chainIDCalls.Load(); calls != 2 {
+		t.Fatalf("expected reconnect after transport error invalidation (eth_chainId=2), got %d", calls)
+	}
+}
+
+func ioNopCloser(r *bytes.Reader) *readCloserAdapter {
+	return &readCloserAdapter{Reader: r}
+}
+
+type readCloserAdapter struct {
+	*bytes.Reader
+}
+
+func (readCloserAdapter) Close() error { return nil }

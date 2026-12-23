@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"chainproof/backend/internal/chain"
 	"chainproof/backend/internal/model"
 )
 
@@ -82,21 +83,33 @@ func (s *Server) createAssignment(c *gin.Context) {
 	if s.chain != nil {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 		defer cancel()
-		chainAssignments, err := s.chain.Assignments(ctx)
-		if err != nil {
-			fail(c, http.StatusBadGateway, 50201, "无法读取链上成果任务: "+err.Error())
-			return
-		}
-		found := false
-		for _, item := range chainAssignments {
-			if item.ID == request.ChainAssignmentID {
-				found = true
-				break
+		if byID, ok := s.chain.(chain.AssignmentByIDReader); ok {
+			onChain, err := byID.AssignmentByID(ctx, request.ChainAssignmentID)
+			if err != nil {
+				fail(c, http.StatusBadGateway, 50201, "无法读取链上成果任务: "+err.Error())
+				return
 			}
-		}
-		if !found {
-			fail(c, http.StatusBadRequest, 40001, "链上不存在该成果任务编号")
-			return
+			if onChain == nil {
+				fail(c, http.StatusBadRequest, 40001, "链上不存在该成果任务编号")
+				return
+			}
+		} else {
+			chainAssignments, err := s.chain.Assignments(ctx)
+			if err != nil {
+				fail(c, http.StatusBadGateway, 50201, "无法读取链上成果任务: "+err.Error())
+				return
+			}
+			found := false
+			for _, item := range chainAssignments {
+				if item.ID == request.ChainAssignmentID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				fail(c, http.StatusBadRequest, 40001, "链上不存在该成果任务编号")
+				return
+			}
 		}
 	}
 

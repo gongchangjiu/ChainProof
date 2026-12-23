@@ -57,23 +57,32 @@ func (s *Server) verifyByHash(c *gin.Context, hash, fileName string) {
 			Find(&sameHashRecords).Error
 	}()
 
+		var cacheGen uint64
+		var fetchedFromChain bool
 		if s.chain != nil {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
-				defer cancel()
+			if cached, ok := s.chainCache.GetFirstSubmissionByHash(hash); ok &&
+				s.chainCache.EnsureChainAnchorFresh(c.Request.Context(), s.chain) {
+				chainRecord = cached
+			} else {
+				cacheGen = s.chainCache.Generation()
+				fetchedFromChain = true
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+					defer cancel()
 
-				record, err := s.chain.FirstSubmissionByHash(ctx, hash)
-				if err != nil {
-					chainError = err.Error()
-				} else if record != nil {
-					if record.BlockTime.IsZero() && record.Timestamp > 0 {
-						record.BlockTime = time.Unix(int64(record.Timestamp), 0)
+					record, err := s.chain.FirstSubmissionByHash(ctx, hash)
+					if err != nil {
+						chainError = err.Error()
+					} else if record != nil {
+						if record.BlockTime.IsZero() && record.Timestamp > 0 {
+							record.BlockTime = time.Unix(int64(record.Timestamp), 0)
+						}
+						chainRecord = record
 					}
-					chainRecord = record
-				}
-			}()
+				}()
+			}
 		}
 
 		wg.Wait()
@@ -84,11 +93,17 @@ func (s *Server) verifyByHash(c *gin.Context, hash, fileName string) {
 			source = "chain"
 			view := chainSubmissionView(*chainRecord)
 			// view 调用拿不到块号；若该记录已被索引，用数据库中的块号补齐
+			var indexedBlock uint64
 			for _, row := range sameHashRecords {
 				if row.ChainSubmissionID == chainRecord.ID {
+					indexedBlock = row.BlockNumber
 					view["blockNumber"] = row.BlockNumber
 					break
 				}
+			}
+			// 仅当记录已被 Indexer 检查点覆盖且达到足够确认深度时才缓存，避免浅层/检查点后回滚造成误判。
+			if fetchedFromChain && indexedBlock > 0 && s.isChainBlockConfirmed(c.Request.Context(), indexedBlock) {
+				s.chainCache.SetFirstSubmissionByHash(cacheGen, hash, *chainRecord)
 			}
 			firstRecord = view
 		} else if len(sameHashRecords) > 0 {
