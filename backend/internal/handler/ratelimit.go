@@ -68,7 +68,7 @@ func (l *rateLimiter) allow(key string) bool {
 }
 
 var (
-	redisRateClient *redis.Client
+	redisRateClient atomic.Pointer[redis.Client]
 	rateNamespace   uint64
 )
 
@@ -99,31 +99,31 @@ func ConfigureRedisRateLimit(addr, password string, database int) error {
 		_ = client.Close()
 		return err
 	}
-	redisRateClient = client
+	if prev := redisRateClient.Swap(client); prev != nil {
+		_ = prev.Close()
+	}
 	return nil
 }
 
 // CloseRedisRateLimit 关闭共享限流客户端。
 func CloseRedisRateLimit() {
-	if redisRateClient != nil {
-		_ = redisRateClient.Close()
-		redisRateClient = nil
+	if prev := redisRateClient.Swap(nil); prev != nil {
+		_ = prev.Close()
 	}
 }
 
-func redisAllow(ctx context.Context, key string, limit int, window time.Duration) (bool, error) {
-	if redisRateClient == nil {
+func redisAllow(ctx context.Context, client *redis.Client, key string, limit int, window time.Duration) (bool, error) {
+	if client == nil {
 		return false, fmt.Errorf("redis rate limit disabled")
 	}
-	value, err := redisRateScript.Run(ctx, redisRateClient, []string{key}, window.Milliseconds()).Int64()
+	value, err := redisRateScript.Run(ctx, client, []string{key}, window.Milliseconds()).Int64()
 	if err != nil {
 		return false, err
 	}
 	return value <= int64(limit), nil
 }
 
-// rateLimit 默认使用进程内内存限流，按客户端 IP 统计；配置 REDIS_ADDR 后改用 Redis 共享计数，
-// Redis 暂时不可用时自动回退到内存限流，不阻断业务请求。
+// rateLimit 启用 Redis 时优先直走 Redis（跳过本地互斥锁）；仅在未配置 Redis 或 Redis 异常时回退本地内存限流。
 func rateLimit(limit int, window time.Duration) gin.HandlerFunc {
 	limiter := newRateLimiter(limit, window)
 	namespace := fmt.Sprintf(
@@ -134,14 +134,19 @@ func rateLimit(limit int, window time.Duration) gin.HandlerFunc {
 	)
 
 	return func(c *gin.Context) {
-		allowed := limiter.allow(c.ClientIP())
-		if redisRateClient != nil {
+		ip := c.ClientIP()
+		allowed := false
+		if client := redisRateClient.Load(); client != nil {
 			ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
-			redisResult, err := redisAllow(ctx, namespace+":"+c.ClientIP(), limit, window)
+			redisResult, err := redisAllow(ctx, client, namespace+":"+ip, limit, window)
 			cancel()
 			if err == nil {
 				allowed = redisResult
+			} else {
+				allowed = limiter.allow(ip)
 			}
+		} else {
+			allowed = limiter.allow(ip)
 		}
 		if !allowed {
 			fail(c, http.StatusTooManyRequests, 42901, "请求过于频繁，请稍后再试")

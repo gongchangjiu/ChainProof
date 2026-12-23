@@ -34,13 +34,15 @@ export default function Stats({ wallet, roles, notify }) {
   const [serverAssignments, setServerAssignments] = useState([]);
   const [students, setStudents] = useState([]);
   const [assignmentId, setAssignmentId] = useState("");
+  const [exportAssignmentId, setExportAssignmentId] = useState("");
   const [studentId, setStudentId] = useState("");
   const [assignmentStats, setAssignmentStats] = useState(null);
   const [studentStats, setStudentStats] = useState(null);
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [loading, setLoading] = useState(false);
-  const [detailLoading, setDetailLoading] = useState("");
+  const [assignmentLoading, setAssignmentLoading] = useState(false);
+  const [studentLoading, setStudentLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
   const [refreshTick, setRefreshTick] = useState(0);
@@ -83,17 +85,17 @@ export default function Stats({ wallet, roles, notify }) {
     let cancelled = false;
 
     async function loadAssignmentStats() {
-      setDetailLoading("assignment");
+      setAssignmentLoading(true);
       try {
         const data = await fetchAssignmentStats(wallet, assignmentId);
         if (!cancelled) setAssignmentStats(data);
       } catch (loadError) {
         if (!cancelled) {
           setAssignmentStats(null);
-          notify(loadError?.message || "读取作业统计失败", "error");
+          notify(loadError?.message || "读取成果任务统计失败", "error");
         }
       } finally {
-        if (!cancelled) setDetailLoading("");
+        if (!cancelled) setAssignmentLoading(false);
       }
     }
 
@@ -111,17 +113,17 @@ export default function Stats({ wallet, roles, notify }) {
     let cancelled = false;
 
     async function loadStudentStats() {
-      setDetailLoading("student");
+      setStudentLoading(true);
       try {
         const data = await fetchStudentStats(wallet, studentId);
         if (!cancelled) setStudentStats(data);
       } catch (loadError) {
         if (!cancelled) {
           setStudentStats(null);
-          notify(loadError?.message || "读取学生统计失败", "error");
+          notify(loadError?.message || "读取研究者统计失败", "error");
         }
       } finally {
-        if (!cancelled) setDetailLoading("");
+        if (!cancelled) setStudentLoading(false);
       }
     }
 
@@ -131,21 +133,21 @@ export default function Stats({ wallet, roles, notify }) {
     };
   }, [wallet, roles?.teacher, studentId, notify]);
 
-  const selectedAssignment = useMemo(
-    () => serverAssignments.find((item) => String(item.id) === String(assignmentId)),
-    [serverAssignments, assignmentId]
+  const selectedExportAssignment = useMemo(
+    () => serverAssignments.find((item) => String(item.id) === String(exportAssignmentId)),
+    [serverAssignments, exportAssignmentId]
   );
 
   async function handleExport() {
     if (!wallet) {
-      notify("请先连接教师钱包", "error");
+      notify("请先连接项目负责人钱包", "error");
       return;
     }
 
     setExporting(true);
     try {
       const { blob, filename } = await exportReportCsv(wallet, {
-        chainAssignmentId: selectedAssignment?.chainAssignmentId || "",
+        chainAssignmentId: selectedExportAssignment?.chainAssignmentId || "",
         from: toIsoStart(fromDate),
         to: toIsoEnd(toDate)
       });
@@ -168,8 +170,8 @@ export default function Stats({ wallet, roles, notify }) {
       <div className="card">
         <EmptyState
           icon="chart"
-          title="连接教师钱包后查看统计"
-          description="统计接口需要后端登录；学生可在“个人资料”查看自己的存证数。"
+          title="连接项目负责人钱包后查看统计"
+          description="统计接口需要后端登录；研究者可在“个人资料”查看自己的留证数。"
         />
       </div>
     );
@@ -180,8 +182,8 @@ export default function Stats({ wallet, roles, notify }) {
       <div className="card">
         <EmptyState
           icon="chart"
-          title="统计报表仅对教师开放"
-          description="学生可以在个人资料页查看自己的提交、逾期与重复统计。"
+          title="统计报表仅对项目负责人开放"
+          description="研究者可以在个人资料页查看自己的提交、逾期与重复统计。"
         />
       </div>
     );
@@ -196,7 +198,7 @@ export default function Stats({ wallet, roles, notify }) {
             <p>数据来自后端索引表；链上统计来自合约 <code>getStats</code>。</p>
           </div>
           <div className="badge-row">
-            <Badge tone="success">教师权限</Badge>
+            <Badge tone="success">项目负责人权限</Badge>
             <button
               type="button"
               className="btn btn-ghost sm"
@@ -220,14 +222,14 @@ export default function Stats({ wallet, roles, notify }) {
 
         <section className="stats-grid">
           <StatCard
-            label="后端作业数"
+            label="后端成果任务数"
             value={overview?.assignments ?? "—"}
             hint="assignments 表"
             icon="book"
             tone="indigo"
           />
           <StatCard
-            label="后端存证数"
+            label="后端留证数"
             value={overview?.submissions ?? "—"}
             hint="submissions 表"
             icon="shield"
@@ -258,26 +260,26 @@ export default function Stats({ wallet, roles, notify }) {
         <div className="card">
           <div className="card-head">
             <div>
-              <h2>按作业统计</h2>
-              <p>选择后端已索引的作业，查看提交、逾期与重复。</p>
+              <h2>按成果任务统计</h2>
+              <p>选择后端已索引的成果任务，查看提交、逾期与重复。</p>
             </div>
           </div>
 
           {serverAssignments.length === 0 ? (
             <EmptyState
               icon="book"
-              title="暂无已索引作业"
-              description="启动后端并等待索引器同步链上作业后，这里会出现可选作业。"
+              title="暂无已索引成果任务"
+              description="启动后端并等待索引器同步链上成果任务后，这里会出现可选成果任务。"
             />
           ) : (
             <>
-              <Field label="选择作业">
+              <Field label="选择成果任务">
                 <select
                   className="input select"
                   value={assignmentId}
                   onChange={(event) => setAssignmentId(event.target.value)}
                 >
-                  <option value="">请选择作业</option>
+                  <option value="">请选择成果任务</option>
                   {serverAssignments.map((item) => (
                     <option key={item.id} value={item.id}>
                       #{item.chainAssignmentId} · {item.title}
@@ -286,9 +288,9 @@ export default function Stats({ wallet, roles, notify }) {
                 </select>
               </Field>
 
-              {detailLoading === "assignment" ? (
+              {assignmentLoading ? (
                 <div className="inline-loading">
-                  <Spinner /> 正在读取作业统计…
+                  <Spinner /> 正在读取成果任务统计…
                 </div>
               ) : assignmentStats ? (
                 <div className="stats-mini">
@@ -306,7 +308,7 @@ export default function Stats({ wallet, roles, notify }) {
                   </div>
                 </div>
               ) : assignmentId ? (
-                <p className="muted small">该作业暂无统计或无提交记录。</p>
+                <p className="muted small">该成果任务暂无统计或无提交记录。</p>
               ) : null}
             </>
           )}
@@ -315,26 +317,26 @@ export default function Stats({ wallet, roles, notify }) {
         <div className="card">
           <div className="card-head">
             <div>
-              <h2>按学生统计</h2>
-              <p>学生数据来自后端用户表；可查看任意学生的提交情况。</p>
+              <h2>按研究者统计</h2>
+              <p>研究者数据来自后端用户表；可查看任意研究者的提交情况。</p>
             </div>
           </div>
 
           {students.length === 0 ? (
             <EmptyState
               icon="users"
-              title="暂无学生资料"
-              description="学生登录或教师同步名单后，这里会出现可选学生。"
+              title="暂无研究者资料"
+              description="研究者登录或项目负责人同步名单后，这里会出现可选研究者。"
             />
           ) : (
             <>
-              <Field label="选择学生">
+              <Field label="选择研究者">
                 <select
                   className="input select"
                   value={studentId}
                   onChange={(event) => setStudentId(event.target.value)}
                 >
-                  <option value="">请选择学生</option>
+                  <option value="">请选择研究者</option>
                   {students.map((item) => (
                     <option key={item.id} value={item.id}>
                       {studentLabel(item)}
@@ -343,9 +345,9 @@ export default function Stats({ wallet, roles, notify }) {
                 </select>
               </Field>
 
-              {detailLoading === "student" ? (
+              {studentLoading ? (
                 <div className="inline-loading">
-                  <Spinner /> 正在读取学生统计…
+                  <Spinner /> 正在读取研究者统计…
                 </div>
               ) : studentStats ? (
                 <>
@@ -366,7 +368,7 @@ export default function Stats({ wallet, roles, notify }) {
                   </div>
                 </>
               ) : studentId ? (
-                <p className="muted small">该学生暂无统计或提交记录。</p>
+                <p className="muted small">该研究者暂无统计或提交记录。</p>
               ) : null}
             </>
           )}
@@ -377,18 +379,18 @@ export default function Stats({ wallet, roles, notify }) {
         <div className="card-head">
           <div>
             <h2>导出报表</h2>
-            <p>按作业与时间范围导出提交 CSV；时间范围以区块时间为准。</p>
+            <p>按成果任务与时间范围导出提交 CSV；时间范围以区块时间为准。</p>
           </div>
         </div>
 
         <div className="stats-toolbar">
-          <Field label="作业筛选" hint="不选则导出全部作业">
+          <Field label="成果任务筛选" hint="不选则导出全部成果任务">
             <select
               className="input select"
-              value={assignmentId}
-              onChange={(event) => setAssignmentId(event.target.value)}
+              value={exportAssignmentId}
+              onChange={(event) => setExportAssignmentId(event.target.value)}
             >
-              <option value="">全部作业</option>
+              <option value="">全部成果任务</option>
               {serverAssignments.map((item) => (
                 <option key={item.id} value={item.id}>
                   #{item.chainAssignmentId} · {item.title}

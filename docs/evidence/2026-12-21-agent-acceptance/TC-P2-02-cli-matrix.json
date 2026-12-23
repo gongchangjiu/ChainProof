@@ -1,0 +1,529 @@
+{
+  "executedAt": "2026-12-21T12:31:02.806621+08:00",
+  "rpc": "http://127.0.0.1:18645",
+  "cases": [
+    {
+      "case": "v1_genuine",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v1.pdf",
+        "<隔离验证产物>/credential-v1.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645"
+      ],
+      "expectedExit": 0,
+      "actualExit": 0,
+      "ok": true,
+      "status": "verified",
+      "nonPassingChecks": [],
+      "checks": {
+        "file": "verified",
+        "metadata": "verified",
+        "delivery": "verified",
+        "receipt": "not_applicable",
+        "parent": "not_applicable",
+        "anchor": "verified"
+      },
+      "stdoutFull": "{\n  \"status\": \"verified\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"verified\",\n      \"message\": \"PDF 字节与登记版本摘要一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"verified\",\n      \"message\": \"标题和修订说明与签名摘要一致。\"\n    },\n    \"delivery\": {\n      \"status\": \"verified\",\n      \"message\": \"交付钱包签署了这一版本。\"\n    },\n    \"receipt\": {\n      \"status\": \"not_applicable\",\n      \"message\": \"v1 只登记交付声明。\"\n    },\n    \"parent\": {\n      \"status\": \"not_applicable\",\n      \"message\": \"v1 为首个版本。\"\n    },\n    \"anchor\": {\n      \"status\": \"verified\",\n      \"message\": \"证明与受信合约中的批次、交易及登记区块一致。\"\n    }\n  },\n  \"blockTimestamp\": 1797827428\n}",
+      "stderr": ""
+    },
+    {
+      "case": "v1_tampered",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v1-tampered.pdf",
+        "<隔离验证产物>/credential-v1.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645"
+      ],
+      "expectedExit": 1,
+      "actualExit": 1,
+      "ok": true,
+      "status": "mismatch",
+      "nonPassingChecks": [
+        "file"
+      ],
+      "checks": {
+        "file": "mismatch",
+        "metadata": "verified",
+        "delivery": "verified",
+        "receipt": "not_applicable",
+        "parent": "not_applicable",
+        "anchor": "verified"
+      },
+      "stdoutFull": "{\n  \"status\": \"mismatch\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"mismatch\",\n      \"message\": \"PDF SHA-256 与凭证不一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"verified\",\n      \"message\": \"标题和修订说明与签名摘要一致。\"\n    },\n    \"delivery\": {\n      \"status\": \"verified\",\n      \"message\": \"交付钱包签署了这一版本。\"\n    },\n    \"receipt\": {\n      \"status\": \"not_applicable\",\n      \"message\": \"v1 只登记交付声明。\"\n    },\n    \"parent\": {\n      \"status\": \"not_applicable\",\n      \"message\": \"v1 为首个版本。\"\n    },\n    \"anchor\": {\n      \"status\": \"verified\",\n      \"message\": \"证明与受信合约中的批次、交易及登记区块一致。\"\n    }\n  },\n  \"blockTimestamp\": 1797827428\n}",
+      "stderr": ""
+    },
+    {
+      "case": "v2_genuine_with_parent",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v2.pdf",
+        "<隔离验证产物>/credential-v2.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645",
+        "<隔离验证产物>/credential-v1.json"
+      ],
+      "expectedExit": 0,
+      "actualExit": 0,
+      "ok": true,
+      "status": "verified",
+      "nonPassingChecks": [],
+      "checks": {
+        "file": "verified",
+        "metadata": "verified",
+        "delivery": "verified",
+        "receipt": "verified",
+        "parent": "verified",
+        "anchor": "verified"
+      },
+      "stdoutFull": "{\n  \"status\": \"verified\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"verified\",\n      \"message\": \"PDF 字节与登记版本摘要一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"verified\",\n      \"message\": \"标题和修订说明与签名摘要一致。\"\n    },\n    \"delivery\": {\n      \"status\": \"verified\",\n      \"message\": \"交付钱包签署了这一版本。\"\n    },\n    \"receipt\": {\n      \"status\": \"verified\",\n      \"message\": \"接收钱包签收了这一版本。\"\n    },\n    \"parent\": {\n      \"status\": \"verified\",\n      \"message\": \"v2 引用的 v1 承诺与两版在同一批次的登记均已核实。\"\n    },\n    \"anchor\": {\n      \"status\": \"verified\",\n      \"message\": \"证明与受信合约中的批次、交易及登记区块一致。\"\n    }\n  },\n  \"blockTimestamp\": 1797827428\n}",
+      "stderr": ""
+    },
+    {
+      "case": "v2_with_tampered_parent_pdf",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v1-tampered.pdf",
+        "<隔离验证产物>/credential-v2.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645",
+        "<隔离验证产物>/credential-v1.json"
+      ],
+      "expectedExit": 1,
+      "actualExit": 1,
+      "ok": true,
+      "status": "mismatch",
+      "nonPassingChecks": [
+        "file"
+      ],
+      "checks": {
+        "file": "mismatch",
+        "metadata": "verified",
+        "delivery": "verified",
+        "receipt": "verified",
+        "parent": "verified",
+        "anchor": "verified"
+      },
+      "stdoutFull": "{\n  \"status\": \"mismatch\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"mismatch\",\n      \"message\": \"PDF SHA-256 与凭证不一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"verified\",\n      \"message\": \"标题和修订说明与签名摘要一致。\"\n    },\n    \"delivery\": {\n      \"status\": \"verified\",\n      \"message\": \"交付钱包签署了这一版本。\"\n    },\n    \"receipt\": {\n      \"status\": \"verified\",\n      \"message\": \"接收钱包签收了这一版本。\"\n    },\n    \"parent\": {\n      \"status\": \"verified\",\n      \"message\": \"v2 引用的 v1 承诺与两版在同一批次的登记均已核实。\"\n    },\n    \"anchor\": {\n      \"status\": \"verified\",\n      \"message\": \"证明与受信合约中的批次、交易及登记区块一致。\"\n    }\n  },\n  \"blockTimestamp\": 1797827428\n}",
+      "stderr": ""
+    },
+    {
+      "case": "v2_uses_v2_as_parent",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v2.pdf",
+        "<隔离验证产物>/credential-v2.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645",
+        "<隔离验证产物>/credential-v2.json"
+      ],
+      "expectedExit": 1,
+      "actualExit": 1,
+      "ok": true,
+      "status": "mismatch",
+      "nonPassingChecks": [
+        "parent"
+      ],
+      "checks": {
+        "file": "verified",
+        "metadata": "verified",
+        "delivery": "verified",
+        "receipt": "verified",
+        "parent": "mismatch",
+        "anchor": "verified"
+      },
+      "stdoutFull": "{\n  \"status\": \"mismatch\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"verified\",\n      \"message\": \"PDF 字节与登记版本摘要一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"verified\",\n      \"message\": \"标题和修订说明与签名摘要一致。\"\n    },\n    \"delivery\": {\n      \"status\": \"verified\",\n      \"message\": \"交付钱包签署了这一版本。\"\n    },\n    \"receipt\": {\n      \"status\": \"verified\",\n      \"message\": \"接收钱包签收了这一版本。\"\n    },\n    \"parent\": {\n      \"status\": \"mismatch\",\n      \"message\": \"父版凭证的作品编号或版本不符。\"\n    },\n    \"anchor\": {\n      \"status\": \"verified\",\n      \"message\": \"证明与受信合约中的批次、交易及登记区块一致。\"\n    }\n  },\n  \"blockTimestamp\": 1797827428\n}",
+      "stderr": ""
+    },
+    {
+      "case": "v1_credential_for_v2",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v2.pdf",
+        "<隔离验证产物>/credential-v1.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645",
+        "<隔离验证产物>/credential-v1.json"
+      ],
+      "expectedExit": 1,
+      "actualExit": 1,
+      "ok": true,
+      "status": "mismatch",
+      "nonPassingChecks": [
+        "file"
+      ],
+      "checks": {
+        "file": "mismatch",
+        "metadata": "verified",
+        "delivery": "verified",
+        "receipt": "not_applicable",
+        "parent": "not_applicable",
+        "anchor": "verified"
+      },
+      "stdoutFull": "{\n  \"status\": \"mismatch\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"mismatch\",\n      \"message\": \"PDF SHA-256 与凭证不一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"verified\",\n      \"message\": \"标题和修订说明与签名摘要一致。\"\n    },\n    \"delivery\": {\n      \"status\": \"verified\",\n      \"message\": \"交付钱包签署了这一版本。\"\n    },\n    \"receipt\": {\n      \"status\": \"not_applicable\",\n      \"message\": \"v1 只登记交付声明。\"\n    },\n    \"parent\": {\n      \"status\": \"not_applicable\",\n      \"message\": \"v1 为首个版本。\"\n    },\n    \"anchor\": {\n      \"status\": \"verified\",\n      \"message\": \"证明与受信合约中的批次、交易及登记区块一致。\"\n    }\n  },\n  \"blockTimestamp\": 1797827428\n}",
+      "stderr": ""
+    },
+    {
+      "case": "v2_bad_sender_signature",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v2.pdf",
+        "<隔离验证产物>/cli-matrix-files\\v2_bad_sender_signature.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645",
+        "<隔离验证产物>/credential-v1.json"
+      ],
+      "expectedExit": 1,
+      "actualExit": 1,
+      "ok": true,
+      "status": "mismatch",
+      "nonPassingChecks": [
+        "delivery",
+        "receipt",
+        "parent",
+        "anchor"
+      ],
+      "checks": {
+        "file": "verified",
+        "metadata": "verified",
+        "delivery": "mismatch",
+        "receipt": "unavailable",
+        "parent": "unavailable",
+        "anchor": "unavailable"
+      },
+      "stdoutFull": "{\n  \"status\": \"mismatch\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"verified\",\n      \"message\": \"PDF 字节与登记版本摘要一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"verified\",\n      \"message\": \"标题和修订说明与签名摘要一致。\"\n    },\n    \"delivery\": {\n      \"status\": \"mismatch\",\n      \"message\": \"交付签名与指定版本或交付钱包不一致。\"\n    },\n    \"receipt\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"parent\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"anchor\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    }\n  }\n}",
+      "stderr": ""
+    },
+    {
+      "case": "v2_bad_receiver_signature",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v2.pdf",
+        "<隔离验证产物>/cli-matrix-files\\v2_bad_receiver_signature.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645",
+        "<隔离验证产物>/credential-v1.json"
+      ],
+      "expectedExit": 1,
+      "actualExit": 1,
+      "ok": true,
+      "status": "mismatch",
+      "nonPassingChecks": [
+        "receipt",
+        "parent",
+        "anchor"
+      ],
+      "checks": {
+        "file": "verified",
+        "metadata": "verified",
+        "delivery": "verified",
+        "receipt": "mismatch",
+        "parent": "unavailable",
+        "anchor": "unavailable"
+      },
+      "stdoutFull": "{\n  \"status\": \"mismatch\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"verified\",\n      \"message\": \"PDF 字节与登记版本摘要一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"verified\",\n      \"message\": \"标题和修订说明与签名摘要一致。\"\n    },\n    \"delivery\": {\n      \"status\": \"verified\",\n      \"message\": \"交付钱包签署了这一版本。\"\n    },\n    \"receipt\": {\n      \"status\": \"mismatch\",\n      \"message\": \"缺少有效签收签名，或签名与接收钱包不一致。\"\n    },\n    \"parent\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"anchor\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    }\n  }\n}",
+      "stderr": ""
+    },
+    {
+      "case": "v2_bad_batch_id",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v2.pdf",
+        "<隔离验证产物>/cli-matrix-files\\v2_bad_batch_id.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645",
+        "<隔离验证产物>/credential-v1.json"
+      ],
+      "expectedExit": 1,
+      "actualExit": 1,
+      "ok": true,
+      "status": "mismatch",
+      "nonPassingChecks": [
+        "parent",
+        "anchor"
+      ],
+      "checks": {
+        "file": "verified",
+        "metadata": "verified",
+        "delivery": "verified",
+        "receipt": "verified",
+        "parent": "mismatch",
+        "anchor": "mismatch"
+      },
+      "stdoutFull": "{\n  \"status\": \"mismatch\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"verified\",\n      \"message\": \"PDF 字节与登记版本摘要一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"verified\",\n      \"message\": \"标题和修订说明与签名摘要一致。\"\n    },\n    \"delivery\": {\n      \"status\": \"verified\",\n      \"message\": \"交付钱包签署了这一版本。\"\n    },\n    \"receipt\": {\n      \"status\": \"verified\",\n      \"message\": \"接收钱包签收了这一版本。\"\n    },\n    \"parent\": {\n      \"status\": \"mismatch\",\n      \"message\": \"v1 与 v2 必须登记在同一个批次并使用同一个 Merkle 根。\"\n    },\n    \"anchor\": {\n      \"status\": \"mismatch\",\n      \"message\": \"交易日志与预期的批次登记不一致。\"\n    }\n  }\n}",
+      "stderr": ""
+    },
+    {
+      "case": "v2_bad_merkle_proof",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v2.pdf",
+        "<隔离验证产物>/cli-matrix-files\\v2_bad_merkle_proof.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645",
+        "<隔离验证产物>/credential-v1.json"
+      ],
+      "expectedExit": 1,
+      "actualExit": 1,
+      "ok": true,
+      "status": "mismatch",
+      "nonPassingChecks": [
+        "parent",
+        "anchor"
+      ],
+      "checks": {
+        "file": "verified",
+        "metadata": "verified",
+        "delivery": "verified",
+        "receipt": "verified",
+        "parent": "mismatch",
+        "anchor": "mismatch"
+      },
+      "stdoutFull": "{\n  \"status\": \"mismatch\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"verified\",\n      \"message\": \"PDF 字节与登记版本摘要一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"verified\",\n      \"message\": \"标题和修订说明与签名摘要一致。\"\n    },\n    \"delivery\": {\n      \"status\": \"verified\",\n      \"message\": \"交付钱包签署了这一版本。\"\n    },\n    \"receipt\": {\n      \"status\": \"verified\",\n      \"message\": \"接收钱包签收了这一版本。\"\n    },\n    \"parent\": {\n      \"status\": \"mismatch\",\n      \"message\": \"两份凭证的 Merkle 路径必须分别包含另一版本的叶子。\"\n    },\n    \"anchor\": {\n      \"status\": \"mismatch\",\n      \"message\": \"版本承诺或两叶批次的 Merkle 证明不一致。\"\n    }\n  }\n}",
+      "stderr": ""
+    },
+    {
+      "case": "v2_bad_title",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v2.pdf",
+        "<隔离验证产物>/cli-matrix-files\\v2_bad_title.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645",
+        "<隔离验证产物>/credential-v1.json"
+      ],
+      "expectedExit": 1,
+      "actualExit": 1,
+      "ok": true,
+      "status": "mismatch",
+      "nonPassingChecks": [
+        "metadata",
+        "delivery",
+        "receipt",
+        "parent",
+        "anchor"
+      ],
+      "checks": {
+        "file": "verified",
+        "metadata": "mismatch",
+        "delivery": "unavailable",
+        "receipt": "unavailable",
+        "parent": "unavailable",
+        "anchor": "unavailable"
+      },
+      "stdoutFull": "{\n  \"status\": \"mismatch\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"verified\",\n      \"message\": \"PDF 字节与登记版本摘要一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"mismatch\",\n      \"message\": \"元数据不是规范字段，或与签名摘要不一致。\"\n    },\n    \"delivery\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"receipt\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"parent\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"anchor\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    }\n  }\n}",
+      "stderr": ""
+    },
+    {
+      "case": "v2_bad_parent_commitment",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v2.pdf",
+        "<隔离验证产物>/cli-matrix-files\\v2_bad_parent_commitment.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645",
+        "<隔离验证产物>/credential-v1.json"
+      ],
+      "expectedExit": 1,
+      "actualExit": 1,
+      "ok": true,
+      "status": "mismatch",
+      "nonPassingChecks": [
+        "delivery",
+        "receipt",
+        "parent",
+        "anchor"
+      ],
+      "checks": {
+        "file": "verified",
+        "metadata": "verified",
+        "delivery": "mismatch",
+        "receipt": "unavailable",
+        "parent": "unavailable",
+        "anchor": "unavailable"
+      },
+      "stdoutFull": "{\n  \"status\": \"mismatch\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"verified\",\n      \"message\": \"PDF 字节与登记版本摘要一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"verified\",\n      \"message\": \"标题和修订说明与签名摘要一致。\"\n    },\n    \"delivery\": {\n      \"status\": \"mismatch\",\n      \"message\": \"交付签名与指定版本或交付钱包不一致。\"\n    },\n    \"receipt\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"parent\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"anchor\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    }\n  }\n}",
+      "stderr": ""
+    },
+    {
+      "case": "v2_bad_sender_address",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v2.pdf",
+        "<隔离验证产物>/cli-matrix-files\\v2_bad_sender_address.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645",
+        "<隔离验证产物>/credential-v1.json"
+      ],
+      "expectedExit": 1,
+      "actualExit": 1,
+      "ok": true,
+      "status": "mismatch",
+      "nonPassingChecks": [
+        "metadata",
+        "delivery",
+        "receipt",
+        "parent",
+        "anchor"
+      ],
+      "checks": {
+        "file": "verified",
+        "metadata": "unavailable",
+        "delivery": "mismatch",
+        "receipt": "unavailable",
+        "parent": "unavailable",
+        "anchor": "unavailable"
+      },
+      "stdoutFull": "{\n  \"status\": \"mismatch\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"verified\",\n      \"message\": \"PDF 字节与登记版本摘要一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"delivery\": {\n      \"status\": \"mismatch\",\n      \"message\": \"交付方或接收方与受信配置不一致。\"\n    },\n    \"receipt\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"parent\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"anchor\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    }\n  }\n}",
+      "stderr": ""
+    },
+    {
+      "case": "v2_bad_receiver_address",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v2.pdf",
+        "<隔离验证产物>/cli-matrix-files\\v2_bad_receiver_address.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645",
+        "<隔离验证产物>/credential-v1.json"
+      ],
+      "expectedExit": 1,
+      "actualExit": 1,
+      "ok": true,
+      "status": "mismatch",
+      "nonPassingChecks": [
+        "metadata",
+        "delivery",
+        "receipt",
+        "parent",
+        "anchor"
+      ],
+      "checks": {
+        "file": "verified",
+        "metadata": "unavailable",
+        "delivery": "mismatch",
+        "receipt": "unavailable",
+        "parent": "unavailable",
+        "anchor": "unavailable"
+      },
+      "stdoutFull": "{\n  \"status\": \"mismatch\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"verified\",\n      \"message\": \"PDF 字节与登记版本摘要一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"delivery\": {\n      \"status\": \"mismatch\",\n      \"message\": \"交付方或接收方与受信配置不一致。\"\n    },\n    \"receipt\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"parent\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"anchor\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    }\n  }\n}",
+      "stderr": ""
+    },
+    {
+      "case": "v2_bad_anchor_address",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v2.pdf",
+        "<隔离验证产物>/cli-matrix-files\\v2_bad_anchor_address.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:18645",
+        "<隔离验证产物>/credential-v1.json"
+      ],
+      "expectedExit": 1,
+      "actualExit": 1,
+      "ok": true,
+      "status": "mismatch",
+      "nonPassingChecks": [
+        "parent",
+        "anchor"
+      ],
+      "checks": {
+        "file": "verified",
+        "metadata": "verified",
+        "delivery": "verified",
+        "receipt": "verified",
+        "parent": "unavailable",
+        "anchor": "mismatch"
+      },
+      "stdoutFull": "{\n  \"status\": \"mismatch\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"verified\",\n      \"message\": \"PDF 字节与登记版本摘要一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"verified\",\n      \"message\": \"标题和修订说明与签名摘要一致。\"\n    },\n    \"delivery\": {\n      \"status\": \"verified\",\n      \"message\": \"交付钱包签署了这一版本。\"\n    },\n    \"receipt\": {\n      \"status\": \"verified\",\n      \"message\": \"接收钱包签收了这一版本。\"\n    },\n    \"parent\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"anchor\": {\n      \"status\": \"mismatch\",\n      \"message\": \"交易日志与预期的批次登记不一致。\"\n    }\n  }\n}",
+      "stderr": ""
+    },
+    {
+      "case": "wrong_trust_contract",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v2.pdf",
+        "<隔离验证产物>/credential-v2.json",
+        "<隔离验证产物>/cli-matrix-files\\wrong-trust-address.json",
+        "http://127.0.0.1:18645",
+        "<隔离验证产物>/credential-v1.json"
+      ],
+      "expectedExit": 1,
+      "actualExit": 1,
+      "ok": true,
+      "status": "mismatch",
+      "nonPassingChecks": [
+        "metadata",
+        "delivery",
+        "receipt",
+        "parent",
+        "anchor"
+      ],
+      "checks": {
+        "file": "verified",
+        "metadata": "unavailable",
+        "delivery": "mismatch",
+        "receipt": "unavailable",
+        "parent": "unavailable",
+        "anchor": "unavailable"
+      },
+      "stdoutFull": "{\n  \"status\": \"mismatch\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"verified\",\n      \"message\": \"PDF 字节与登记版本摘要一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"delivery\": {\n      \"status\": \"mismatch\",\n      \"message\": \"凭证与受信部署或签名域不一致。\"\n    },\n    \"receipt\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"parent\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"anchor\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    }\n  }\n}",
+      "stderr": ""
+    },
+    {
+      "case": "rpc_unavailable",
+      "command": [
+        "node",
+        "scripts/verify-handover.mjs",
+        "<隔离验证产物>/review-v2.pdf",
+        "<隔离验证产物>/credential-v2.json",
+        "<隔离验证产物>/trust-demo.json",
+        "http://127.0.0.1:19999",
+        "<隔离验证产物>/credential-v1.json"
+      ],
+      "expectedExit": 2,
+      "actualExit": 2,
+      "ok": true,
+      "status": "unavailable",
+      "nonPassingChecks": [
+        "parent",
+        "anchor"
+      ],
+      "checks": {
+        "file": "verified",
+        "metadata": "verified",
+        "delivery": "verified",
+        "receipt": "verified",
+        "parent": "unavailable",
+        "anchor": "unavailable"
+      },
+      "stdoutFull": "{\n  \"status\": \"unavailable\",\n  \"checks\": {\n    \"file\": {\n      \"status\": \"verified\",\n      \"message\": \"PDF 字节与登记版本摘要一致。\"\n    },\n    \"metadata\": {\n      \"status\": \"verified\",\n      \"message\": \"标题和修订说明与签名摘要一致。\"\n    },\n    \"delivery\": {\n      \"status\": \"verified\",\n      \"message\": \"交付钱包签署了这一版本。\"\n    },\n    \"receipt\": {\n      \"status\": \"verified\",\n      \"message\": \"接收钱包签收了这一版本。\"\n    },\n    \"parent\": {\n      \"status\": \"unavailable\",\n      \"message\": \"缺少完成该项核验所需的证据。\"\n    },\n    \"anchor\": {\n      \"status\": \"unavailable\",\n      \"message\": \"无法通过所选 RPC 核验登记。请检查网络、部署与交易状态。\"\n    }\n  }\n}",
+      "stderr": ""
+    },
+    {
+      "case": "missing_arguments",
+      "expectedExit": 2,
+      "actualExit": 2,
+      "ok": true,
+      "status": "usage-error",
+      "stderr": "用法：node scripts/verify-handover.mjs 原件.pdf 凭证.json 可信配置.json RPC地址 [父版凭证.json]"
+    }
+  ]
+}

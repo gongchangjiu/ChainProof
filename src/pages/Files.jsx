@@ -2,18 +2,10 @@ import { useEffect, useState } from "react";
 import Icon from "../components/Icon";
 import { Badge, CopyButton, EmptyState, Spinner } from "../components/ui";
 import { deleteServerFile, downloadServerFile, fetchFiles } from "../lib/api";
-import { formatBytes, shortHash } from "../lib/format";
+import { formatBytes, formatDateTime, shortHash } from "../lib/format";
 
 function formatFileTime(value) {
-  if (!value) return "—";
-  return new Date(value).toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  });
+  return formatDateTime(value);
 }
 
 export default function Files({ wallet, roles, notify }) {
@@ -102,7 +94,7 @@ export default function Files({ wallet, roles, notify }) {
         <EmptyState
           icon="folder"
           title="连接钱包后查看归档文件"
-          description="文件归档需要后端登录。连接钱包后会自动签名登录，学生只能看到自己的文件，教师可以查看全部。"
+          description="文件归档需要后端登录。连接钱包后会自动签名登录，研究者只能看到自己的文件，项目负责人可以查看全部。"
         />
       </div>
     );
@@ -161,7 +153,7 @@ export default function Files({ wallet, roles, notify }) {
             共 <strong>{total}</strong> 个归档文件，当前第 {page}/{totalPages} 页
           </span>
           <span className="mono muted">
-            {roles?.teacher || currentUser?.role === "admin" ? "教师视图 · 全部文件" : "仅显示本人文件"}
+            {roles?.teacher || currentUser?.role === "admin" ? "项目负责人视图 · 全部文件" : "仅显示本人文件"}
           </span>
         </div>
 
@@ -180,7 +172,7 @@ export default function Files({ wallet, roles, notify }) {
           <EmptyState
             icon="folder"
             title="还没有归档文件"
-            description="提交存证成功后，可以在结果页点击“上传原文并关联”，文件会出现在这里。"
+            description="提交留证成功后，可以在结果页点击“上传原文并关联”，文件会出现在这里。"
           />
         ) : (
           <div className="table-wrap">

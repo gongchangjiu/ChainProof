@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import Icon from "../components/Icon";
 import { Badge, EmptyState, Spinner } from "../components/ui";
 import { fetchAuditLogs } from "../lib/api";
+import { formatDateTime } from "../lib/format";
 
 const ACTION_OPTIONS = [
   { value: "", label: "全部动作" },
@@ -10,16 +11,16 @@ const ACTION_OPTIONS = [
   { value: "submission.confirm", label: "提交关联" },
   { value: "file.upload", label: "文件上传" },
   { value: "report.export", label: "报表导出" },
-  { value: "similarity.compare", label: "查重比对" },
+  { value: "similarity.compare", label: "内容比对" },
   { value: "user.update_role", label: "角色变更" },
   { value: "user.update_wallet", label: "钱包变更" },
   { value: "user.update_profile", label: "个人资料更新" },
-  { value: "user.update_student_profile", label: "学生资料更新" },
-  { value: "assignment.create", label: "作业创建" },
-  { value: "assignment.update", label: "作业更新" },
-  { value: "course.create", label: "课程创建" },
-  { value: "course.update", label: "课程更新" },
-  { value: "course.delete", label: "课程删除" },
+  { value: "user.update_student_profile", label: "研究者资料更新" },
+  { value: "assignment.create", label: "成果任务创建" },
+  { value: "assignment.update", label: "成果任务更新" },
+  { value: "course.create", label: "研究项目创建" },
+  { value: "course.update", label: "研究项目更新" },
+  { value: "course.delete", label: "研究项目删除" },
   { value: "file.delete", label: "文件删除" },
   { value: "appeal.create", label: "申诉提交" },
   { value: "appeal.resolve", label: "申诉处理" }
@@ -34,16 +35,7 @@ function actionTone(action) {
 }
 
 function formatLogTime(value) {
-  if (!value) return "—";
-  return new Date(value).toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false
-  });
+  return formatDateTime(value, { withSeconds: true });
 }
 
 export default function AuditLogs({ wallet, roles }) {
@@ -94,8 +86,8 @@ export default function AuditLogs({ wallet, roles }) {
       <div className="card">
         <EmptyState
           icon="lock"
-          title="需要连接教师钱包"
-          description="审计日志需要后端登录。连接教师钱包后会自动签名登录。"
+          title="需要连接项目负责人钱包"
+          description="审计日志需要后端登录。连接项目负责人钱包后会自动签名登录。"
         />
       </div>
     );
@@ -106,8 +98,8 @@ export default function AuditLogs({ wallet, roles }) {
       <div className="card">
         <EmptyState
           icon="lock"
-          title="当前账户不是教师"
-          description="审计日志仅对教师和管理员开放。"
+          title="当前账户不是项目负责人"
+          description="审计日志仅对项目负责人和管理员开放。"
         />
       </div>
     );

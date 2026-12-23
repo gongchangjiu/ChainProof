@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import Icon from "../components/Icon";
 import { Badge, CopyButton, Spinner } from "../components/ui";
-import { compareSimilarityOnServer, uploadFileToServer } from "../lib/api";
+import { compareSimilarityOnServer, deleteServerFile, uploadFileToServer } from "../lib/api";
 import { normalizeSubmission } from "../lib/chain";
 import { formatBytes, formatTime, shortAddress, shortHash } from "../lib/format";
 import { sha256File } from "../lib/hash";
@@ -41,12 +41,14 @@ export default function Similarity({ readContract, wallet, notify }) {
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const hashRequestsRef = useRef({ A: 0, B: 0 });
+  const hashPromisesRef = useRef({ A: null, B: null });
 
   async function selectFile(side, file) {
     if (!file || comparing) return;
 
     const requestId = hashRequestsRef.current[side] + 1;
     hashRequestsRef.current[side] = requestId;
+    hashPromisesRef.current[side] = null;
 
     setError("");
     setResult(null);
@@ -71,8 +73,10 @@ export default function Similarity({ readContract, wallet, notify }) {
       setHashB("");
     }
 
+    const hashTask = sha256File(file);
+    hashPromisesRef.current[side] = hashTask;
     try {
-      const digest = await sha256File(file);
+      const digest = await hashTask;
       if (requestId !== hashRequestsRef.current[side]) return;
       if (side === "A") {
         setHashA(digest);
@@ -80,6 +84,9 @@ export default function Similarity({ readContract, wallet, notify }) {
         setHashB(digest);
       }
     } catch (hashError) {
+      if (hashPromisesRef.current[side] === hashTask) {
+        hashPromisesRef.current[side] = null;
+      }
       if (requestId === hashRequestsRef.current[side]) {
         setError(hashError?.message || "计算文件哈希失败");
       }
@@ -99,20 +106,36 @@ export default function Similarity({ readContract, wallet, notify }) {
     }
 
     if (useServer && !wallet) {
-      setError("服务端查重要求先连接钱包并登录后端");
+      setError("服务端内容比对要求先连接钱包并登录后端");
       return;
     }
 
     setComparing(true);
     try {
-      const [digestA, digestB] = await Promise.all([sha256File(fileA), sha256File(fileB)]);
+      // 复用已计算或正在计算中的哈希任务，避免重复读取大文件算 SHA-256。
+      const [digestA, digestB] = await Promise.all([
+        hashA || hashPromisesRef.current.A || sha256File(fileA),
+        hashB || hashPromisesRef.current.B || sha256File(fileB)
+      ]);
       setHashA(digestA);
       setHashB(digestB);
 
       if (useServer) {
-        const uploadA = await uploadFileToServer(wallet, fileA, digestA);
-        const uploadB = await uploadFileToServer(wallet, fileB, digestB);
-        const server = await compareSimilarityOnServer(wallet, uploadA.fileId, uploadB.fileId);
+        const [resA, resB] = await Promise.allSettled([
+          uploadFileToServer(wallet, fileA, digestA),
+          uploadFileToServer(wallet, fileB, digestB)
+        ]);
+        if (resA.status === "rejected" || resB.status === "rejected") {
+          // 其一上传失败时尽力清理已上传成功的另一份文件，避免遗留垃圾归档。
+          if (resA.status === "fulfilled" && resA.value?.fileId) {
+            deleteServerFile(wallet, resA.value.fileId).catch(() => {});
+          }
+          if (resB.status === "fulfilled" && resB.value?.fileId) {
+            deleteServerFile(wallet, resB.value.fileId).catch(() => {});
+          }
+          throw resA.status === "rejected" ? resA.reason : resB.reason;
+        }
+        const server = await compareSimilarityOnServer(wallet, resA.value.fileId, resB.value.fileId);
 
         setResult({
           jaccard: server.jaccard,
@@ -180,14 +203,14 @@ export default function Similarity({ readContract, wallet, notify }) {
         <div className="card-head">
           <div>
             <h2>内容相似度 + 链上时间</h2>
-            <p>先用 5-gram 字符片段做本地比对，再叠加链上存证时间</p>
+            <p>先用 5-gram 字符片段做本地比对，再叠加链上留证时间</p>
           </div>
           <Badge tone="info">演示级算法</Badge>
         </div>
 
         <p className="muted">
-          这个页面用于展示“查重联动”的接口位置：生产环境可以替换为学校查重服务或第三方 API。
-          当前算法在浏览器本地运行，文件不会上传；结果只作为人工核查线索，不构成抄袭认定。
+          这个页面用于展示“内容比对服务”的接口位置：生产环境可以替换为机构内容比对服务或第三方 API。
+          当前算法在浏览器本地运行，文件不会上传；结果只作为人工核查线索，不构成学术不端认定。
         </p>
       </div>
 
@@ -289,10 +312,10 @@ export default function Similarity({ readContract, wallet, notify }) {
               setError("");
             }}
           />
-          <span>使用服务端查重（会上传两份文本到后端归档）</span>
+          <span>使用服务端内容比对（会上传两份文本到后端归档）</span>
         </label>
         {useServer && !wallet ? (
-          <p className="muted small">服务端查重要求先连接钱包并登录后端。</p>
+          <p className="muted small">服务端内容比对要求先连接钱包并登录后端。</p>
         ) : null}
       </div>
 
@@ -318,14 +341,14 @@ export default function Similarity({ readContract, wallet, notify }) {
               <p>{verdict.text}</p>
               <span className="muted small">
                 {result.source === "server"
-                  ? "服务端查重 · 两份文本已上传到后端归档"
+                  ? "服务端内容比对 · 两份文本已上传到后端归档"
                   : "本地比对 · 文件未上传"}
               </span>
             </div>
 
             <div className="score-details">
               <div className="score-bar">
-                <span style={{ width: `${Math.min(100, result.jaccard)}%` }} />
+                <span style={{ transform: `scaleX(${Math.min(1, Math.max(0, result.jaccard / 100))})` }} />
               </div>
               <div className="metric-grid">
                 <div>
@@ -383,7 +406,7 @@ export default function Similarity({ readContract, wallet, notify }) {
                       {shortAddress(result.recordA.submitter)}
                     </p>
                   ) : (
-                    <p className="muted">尚未在链上找到该哈希的存证记录</p>
+                    <p className="muted">尚未在链上找到该哈希的留证记录</p>
                   )}
                 </div>
               </div>
@@ -401,7 +424,7 @@ export default function Similarity({ readContract, wallet, notify }) {
                       {shortAddress(result.recordB.submitter)}
                     </p>
                   ) : (
-                    <p className="muted">尚未在链上找到该哈希的存证记录</p>
+                    <p className="muted">尚未在链上找到该哈希的留证记录</p>
                   )}
                 </div>
               </div>
@@ -411,10 +434,10 @@ export default function Similarity({ readContract, wallet, notify }) {
               <Icon name="link" size={16} />
               <p>
                 {result.recordA && result.recordB
-                  ? `两份文件都已存证，${earlier === "A" ? "文件 A" : earlier === "B" ? "文件 B" : "两者"}的区块时间更早。内容相似度 ${result.jaccard}%，可结合时间线进行人工核查。`
+                  ? `两份文件都已留证，${earlier === "A" ? "文件 A" : earlier === "B" ? "文件 B" : "两者"}的区块时间更早。内容相似度 ${result.jaccard}%，可结合时间线进行人工核查。`
                   : result.recordA || result.recordB
-                    ? "其中一份文件尚未存证。若要固定时间证据，建议先对未存证的文件提交存证。"
-                    : "两份文件都尚未存证。当前只有内容比对结果，还没有可信时间证据。"}
+                    ? "其中一份文件尚未留证。若要固定时间证据，建议先对未留证的文件提交留证。"
+                    : "两份文件都尚未留证。当前只有内容比对结果，还没有可信时间证据。"}
               </p>
             </div>
           </div>

@@ -1,0 +1,165 @@
+{
+  "testedAt": "2026-12-21T04:24:11.734Z",
+  "topology": "with-backend",
+  "url": "http://127.0.0.1:5184",
+  "rpc": "http://127.0.0.1:18645",
+  "cases": [
+    {
+      "name": "v1-genuine",
+      "pdf": "review-v1.pdf",
+      "credential": "credential-v1.json",
+      "trust": "trust-demo.json",
+      "expect": "核验通过",
+      "actual": {
+        "status": "verified",
+        "title": "核验通过",
+        "message": "请查看各项结果确认本次核验范围。",
+        "rows": [
+          {
+            "name": "PDF 文件摘要",
+            "status": "verified",
+            "text": "通过",
+            "hint": "PDF 字节与登记版本摘要一致。"
+          },
+          {
+            "name": "标题与版本说明",
+            "status": "verified",
+            "text": "通过",
+            "hint": "标题和修订说明与签名摘要一致。"
+          },
+          {
+            "name": "交付签名",
+            "status": "verified",
+            "text": "通过",
+            "hint": "交付钱包签署了这一版本。"
+          },
+          {
+            "name": "签收签名",
+            "status": "not_applicable",
+            "text": "不适用",
+            "hint": "v1 只登记交付声明。"
+          },
+          {
+            "name": "父版关系",
+            "status": "not_applicable",
+            "text": "不适用",
+            "hint": "v1 为首个版本。"
+          },
+          {
+            "name": "链上登记与 Merkle 证明",
+            "status": "verified",
+            "text": "通过",
+            "hint": "证明与受信合约中的批次、交易及登记区块一致。"
+          }
+        ],
+        "blockTimeVisible": true,
+        "blockTimestamp": "2026年12月21日 04:23:31 UTC"
+      }
+    },
+    {
+      "name": "v2-genuine-with-parent",
+      "pdf": "review-v2.pdf",
+      "credential": "credential-v2.json",
+      "parent": "credential-v1.json",
+      "trust": "trust-demo.json",
+      "expect": "核验通过",
+      "actual": {
+        "status": "verified",
+        "title": "核验通过",
+        "message": "请查看各项结果确认本次核验范围。",
+        "rows": [
+          {
+            "name": "PDF 文件摘要",
+            "status": "verified",
+            "text": "通过",
+            "hint": "PDF 字节与登记版本摘要一致。"
+          },
+          {
+            "name": "标题与版本说明",
+            "status": "verified",
+            "text": "通过",
+            "hint": "标题和修订说明与签名摘要一致。"
+          },
+          {
+            "name": "交付签名",
+            "status": "verified",
+            "text": "通过",
+            "hint": "交付钱包签署了这一版本。"
+          },
+          {
+            "name": "签收签名",
+            "status": "verified",
+            "text": "通过",
+            "hint": "接收钱包签收了这一版本。"
+          },
+          {
+            "name": "父版关系",
+            "status": "verified",
+            "text": "通过",
+            "hint": "v2 引用的 v1 承诺与两版在同一批次的登记均已核实。"
+          },
+          {
+            "name": "链上登记与 Merkle 证明",
+            "status": "verified",
+            "text": "通过",
+            "hint": "证明与受信合约中的批次、交易及登记区块一致。"
+          }
+        ],
+        "blockTimeVisible": true,
+        "blockTimestamp": "2026年12月21日 04:23:31 UTC"
+      }
+    },
+    {
+      "name": "v1-tampered",
+      "pdf": "review-v1-tampered.pdf",
+      "credential": "credential-v1.json",
+      "trust": "trust-demo.json",
+      "expect": "发现不匹配",
+      "actual": {
+        "status": "mismatch",
+        "title": "发现不匹配",
+        "message": "请查看下方标记为不匹配的项目。",
+        "rows": [
+          {
+            "name": "PDF 文件摘要",
+            "status": "mismatch",
+            "text": "不匹配",
+            "hint": "PDF SHA-256 与凭证不一致。"
+          },
+          {
+            "name": "标题与版本说明",
+            "status": "verified",
+            "text": "通过",
+            "hint": "标题和修订说明与签名摘要一致。"
+          },
+          {
+            "name": "交付签名",
+            "status": "verified",
+            "text": "通过",
+            "hint": "交付钱包签署了这一版本。"
+          },
+          {
+            "name": "签收签名",
+            "status": "not_applicable",
+            "text": "不适用",
+            "hint": "v1 只登记交付声明。"
+          },
+          {
+            "name": "父版关系",
+            "status": "not_applicable",
+            "text": "不适用",
+            "hint": "v1 为首个版本。"
+          },
+          {
+            "name": "链上登记与 Merkle 证明",
+            "status": "verified",
+            "text": "通过",
+            "hint": "证明与受信合约中的批次、交易及登记区块一致。"
+          }
+        ],
+        "blockTimeVisible": true,
+        "blockTimestamp": "2026年12月21日 04:23:31 UTC"
+      }
+    }
+  ]
+}

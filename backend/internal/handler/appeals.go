@@ -52,20 +52,20 @@ func (s *Server) createAppeal(c *gin.Context) {
 		return
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) && request.ChainSubmissionID != nil && s.chain != nil {
-		// 刚提交的记录可能还没被 3 秒轮询的索引器写入；直接回读链上并补一条本地索引。
+		// 刚完成留证的记录可能还没被 3 秒轮询的索引器写入；直接回读链上并补一条本地索引。
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 		defer cancel()
 		onChain, chainErr := s.chain.SubmissionByID(ctx, *request.ChainSubmissionID)
 		if chainErr != nil {
-			fail(c, http.StatusBadGateway, 50201, "读取链上提交失败: "+chainErr.Error())
+			fail(c, http.StatusBadGateway, 50201, "读取链上留证记录失败: "+chainErr.Error())
 			return
 		}
 		if onChain == nil {
-			fail(c, http.StatusNotFound, 40401, "链上不存在该提交")
+			fail(c, http.StatusNotFound, 40401, "链上不存在该留证记录")
 			return
 		}
 		if !strings.EqualFold(onChain.Submitter, user.WalletAddress) {
-			fail(c, http.StatusForbidden, 40301, "只能对自己的提交发起申诉")
+			fail(c, http.StatusForbidden, 40301, "只能对自己的留证成果发起申诉")
 			return
 		}
 
@@ -89,25 +89,25 @@ func (s *Server) createAppeal(c *gin.Context) {
 		}
 		if createErr := s.db.Create(&submission).Error; createErr != nil {
 			if requeryErr := s.db.Where("chain_submission_id = ?", onChain.ID).First(&submission).Error; requeryErr != nil {
-				fail(c, http.StatusInternalServerError, 50001, "保存提交索引失败")
+				fail(c, http.StatusInternalServerError, 50001, "保存留证索引失败")
 				return
 			}
 		}
 	} else if errors.Is(err, gorm.ErrRecordNotFound) {
-		fail(c, http.StatusNotFound, 40401, "提交记录不存在")
+		fail(c, http.StatusNotFound, 40401, "留证记录不存在")
 		return
 	}
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		fail(c, http.StatusInternalServerError, 50001, "查询提交记录失败")
+		fail(c, http.StatusInternalServerError, 50001, "查询留证记录失败")
 		return
 	}
 	if submission.UserID != user.ID {
-		// 索引器可能先创建了 UserID=0 的记录；提交者地址一致时允许认领。
+		// 索引器可能先创建了 UserID=0 的记录；留证者地址一致时允许认领。
 		if submission.UserID == 0 && strings.EqualFold(submission.Submitter, user.WalletAddress) {
 			_ = s.db.Model(&submission).Update("user_id", user.ID).Error
 			submission.UserID = user.ID
 		} else {
-			fail(c, http.StatusForbidden, 40301, "只能对自己的提交发起申诉")
+			fail(c, http.StatusForbidden, 40301, "只能对自己的留证成果发起申诉")
 			return
 		}
 	}
@@ -138,7 +138,7 @@ func (s *Server) listAppeals(c *gin.Context) {
 	user, _ := currentUser(c)
 	page, pageSize := pagination(c)
 
-	query := s.db.Model(&model.Appeal{})
+	query := s.readDB.Model(&model.Appeal{})
 	if user.Role == "student" {
 		query = query.Where("user_id = ?", user.ID)
 	}
@@ -165,7 +165,7 @@ func (s *Server) listAppeals(c *gin.Context) {
 	submissionMap := map[uint]model.Submission{}
 	if len(submissionIDs) > 0 {
 		var submissions []model.Submission
-		_ = s.db.Where("id IN ?", submissionIDs).Find(&submissions).Error
+		_ = s.readDB.Where("id IN ?", submissionIDs).Find(&submissions).Error
 		for _, submission := range submissions {
 			submissionMap[submission.ID] = submission
 		}
@@ -238,7 +238,7 @@ func (s *Server) resolveAppeal(c *gin.Context) {
 		Body:   appeal.Resolution,
 	}
 	if notification.Body == "" {
-		notification.Body = "教师已完成申诉处理（" + tone + "）。"
+		notification.Body = "项目负责人已完成申诉处理（" + tone + "）。"
 	}
 	if err := s.db.Create(&notification).Error; err != nil {
 		fail(c, http.StatusInternalServerError, 50001, "创建通知失败")
@@ -263,7 +263,7 @@ func (s *Server) listNotifications(c *gin.Context) {
 	}
 	page, pageSize := pagination(c)
 
-	query := s.db.Model(&model.Notification{}).Where("user_id = ?", user.ID)
+	query := s.readDB.Model(&model.Notification{}).Where("user_id = ?", user.ID)
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		fail(c, http.StatusInternalServerError, 50001, "查询通知失败")
@@ -277,7 +277,7 @@ func (s *Server) listNotifications(c *gin.Context) {
 	}
 
 	var unread int64
-	_ = s.db.Model(&model.Notification{}).
+	_ = s.readDB.Model(&model.Notification{}).
 		Where("user_id = ? AND read_at IS NULL", user.ID).
 		Count(&unread).Error
 

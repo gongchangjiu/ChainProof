@@ -64,19 +64,17 @@ func newTestServer(t *testing.T, teacherAddress string) (*Server, *gorm.DB, conf
 		IndexerEnabled:   false,
 		IndexerInterval:  time.Second,
 	}
-	db, err := database.Open(cfg.DatabaseDSN)
+	handles, err := database.OpenPair(cfg.DatabaseDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if sqlDB, err := db.DB(); err == nil {
-			_, _ = sqlDB.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
-			_ = sqlDB.Close()
-		}
+		_ = handles.Close()
 	})
 
-	server := New(cfg, db, auth.NewManager(cfg.JWTSecret, cfg.JWTExpiry), nil)
-	return server, db, cfg
+	server := NewWithReadDB(cfg, handles.Write, handles.Read, auth.NewManager(cfg.JWTSecret, cfg.JWTExpiry), nil)
+	t.Cleanup(server.Close)
+	return server, handles.Write, cfg
 }
 
 func performJSON(t *testing.T, router http.Handler, method, path string, body interface{}, token string) *httptest.ResponseRecorder {
@@ -1007,14 +1005,19 @@ func TestReceiptByChainSubmissionID(t *testing.T) {
 	}
 }
 
-// stubChainReader 只实现收据回读需要的 SubmissionByID，其余方法由 nil 接口兜底。
+// stubChainReader 实现收据回读所需的 SubmissionByID 与鉴权角色对账所需的 HasRole。
 type stubChainReader struct {
 	chain.Reader
-	submission *chain.Submission
+	submission     *chain.Submission
+	teacherAddress string
 }
 
 func (s stubChainReader) SubmissionByID(_ context.Context, _ uint64) (*chain.Submission, error) {
 	return s.submission, nil
+}
+
+func (s stubChainReader) HasRole(_ context.Context, _ string, account string) (bool, error) {
+	return s.teacherAddress != "" && strings.EqualFold(account, s.teacherAddress), nil
 }
 
 func TestReceiptByChainSubmissionIDFallsBackToChain(t *testing.T) {
@@ -1039,7 +1042,7 @@ func TestReceiptByChainSubmissionIDFallsBackToChain(t *testing.T) {
 		FileName:     "pending.txt",
 		Timestamp:    uint64(time.Now().Unix()),
 	}
-	server.chain = stubChainReader{submission: onChain}
+	server.chain = stubChainReader{submission: onChain, teacherAddress: teacherAddress}
 
 	response := performJSON(t, router, http.MethodGet, "/api/v1/chain-submissions/42/receipt", nil, studentToken)
 	if response.Code != http.StatusOK {
@@ -1386,13 +1389,13 @@ func TestTeacherRoleCacheInvalidation(t *testing.T) {
 	server, _, _ := newTestServer(t, "")
 	address := "0xAbC0000000000000000000000000000000000001"
 
-	server.storeTeacherRole(address, true)
-	if teacher, ok := server.cachedTeacherRole(strings.ToLower(address)); !ok || !teacher {
+	server.storeTeacherRole(address, true, server.roleGen.Load())
+	if teacher, ok, failed := server.cachedTeacherRole(strings.ToLower(address)); !ok || failed || !teacher {
 		t.Fatal("expected cached teacher role to be readable case-insensitively")
 	}
 
 	server.invalidateTeacherRole(strings.ToUpper(address))
-	if _, ok := server.cachedTeacherRole(address); ok {
+	if _, ok, _ := server.cachedTeacherRole(address); ok {
 		t.Fatal("expected invalidate to remove cached role")
 	}
 }

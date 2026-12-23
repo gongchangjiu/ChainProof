@@ -1,0 +1,24 @@
+{
+  "before": {
+    "legacy": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+    "legacyRpc": "http://127.0.0.1:18645",
+    "handover": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+    "handoverGenesis": "0x8192cc1c46e74582917253b2aa526d1424eb767b3a1034aa59574e21d002ad21",
+    "envSha256": "839ad3b1755bf96834d6362302897db28f009cbaf8df7d566dacadaf320d8c90",
+    "blockBefore": 7
+  },
+  "after": {
+    "legacy": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+    "legacyRpc": "http://127.0.0.1:18645",
+    "handover": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+    "handoverGenesis": "0x8192cc1c46e74582917253b2aa526d1424eb767b3a1034aa59574e21d002ad21",
+    "envSha256": "839ad3b1755bf96834d6362302897db28f009cbaf8df7d566dacadaf320d8c90",
+    "blockBefore": 7,
+    "healthBlockAfter": 7
+  },
+  "exit": 0,
+  "legacyAddrUnchanged": true,
+  "handoverAddrUnchanged": true,
+  "envBytesUnchanged": true,
+  "chainBlockUnchanged": true
+}

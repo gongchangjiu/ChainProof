@@ -9,17 +9,10 @@ import {
   markNotificationRead,
   resolveAppeal
 } from "../lib/api";
+import { formatDateTime } from "../lib/format";
 
 function formatTime(value) {
-  if (!value) return "—";
-  return new Date(value).toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  });
+  return formatDateTime(value);
 }
 
 function statusMeta(status) {
@@ -107,7 +100,7 @@ export default function Appeals({ wallet, roles, submissions, notify }) {
       });
       setReason("");
       setSelectedSubmission("");
-      notify("申诉已提交，等待教师处理", "success");
+      notify("申诉已提交，等待项目负责人处理", "success");
       setRefreshTick((tick) => tick + 1);
     } catch (submitError) {
       notify(submitError?.message || "提交申诉失败", "error");
@@ -160,7 +153,7 @@ export default function Appeals({ wallet, roles, submissions, notify }) {
         <EmptyState
           icon="alert"
           title="连接钱包后查看申诉与通知"
-          description="申诉与处理结果保存在链下数据库；链上存证记录保持只读。"
+          description="申诉与处理结果保存在链下数据库；链上留证记录保持只读。"
         />
       </div>
     );
@@ -243,7 +236,7 @@ export default function Appeals({ wallet, roles, submissions, notify }) {
           <div className="card-head">
             <div>
               <h2>发起申诉</h2>
-              <p>如果认为重复标记、逾期判定或记录归属有误，可向教师说明理由。</p>
+              <p>如果认为重复标记、逾期判定或记录归属有误，可向项目负责人说明理由。</p>
             </div>
           </div>
 
@@ -251,7 +244,7 @@ export default function Appeals({ wallet, roles, submissions, notify }) {
             <EmptyState
               icon="file"
               title="还没有可申诉的记录"
-              description="提交存证后，可以在这里选择自己的记录并填写申诉理由。"
+              description="提交留证后，可以在这里选择自己的记录并填写申诉理由。"
             />
           ) : (
             <form className="form-stack" onSubmit={handleCreateAppeal}>
@@ -270,7 +263,7 @@ export default function Appeals({ wallet, roles, submissions, notify }) {
                   ))}
                 </select>
               </Field>
-              <Field label="申诉理由" hint="至少 4 个字；请说明希望教师核查的具体问题">
+              <Field label="申诉理由" hint="至少 4 个字；请说明希望项目负责人核查的具体问题">
                 <textarea
                   className="input textarea"
                   rows={4}
@@ -303,7 +296,7 @@ export default function Appeals({ wallet, roles, submissions, notify }) {
         <div className="card-head">
           <div>
             <h2>{roles?.teacher ? "申诉处理" : "我的申诉"}</h2>
-            <p>{roles?.teacher ? "处理学生提交的申诉；处理结果会生成通知。" : "查看已提交申诉的处理状态。"}</p>
+            <p>{roles?.teacher ? "处理研究者提交的申诉；处理结果会生成通知。" : "查看已提交申诉的处理状态。"}</p>
           </div>
           <span className="muted small">共 {appeals.length} 条</span>
         </div>
@@ -312,7 +305,7 @@ export default function Appeals({ wallet, roles, submissions, notify }) {
           <EmptyState
             icon="alert"
             title={roles?.teacher ? "暂无待处理申诉" : "还没有提交过申诉"}
-            description={roles?.teacher ? "学生提交申诉后会显示在这里。" : "在上方选择记录并填写理由后提交。"}
+            description={roles?.teacher ? "研究者提交申诉后会显示在这里。" : "在上方选择记录并填写理由后提交。"}
           />
         ) : (
           <div className="table-wrap">

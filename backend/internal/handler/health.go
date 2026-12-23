@@ -12,13 +12,18 @@ func (s *Server) health(c *gin.Context) {
 	if sqlDB, err := s.db.DB(); err != nil || sqlDB.Ping() != nil {
 		dbStatus = "error"
 	}
+	if dbStatus == "ok" && s.readDB != nil && s.readDB != s.db {
+		if sqlReadDB, err := s.readDB.DB(); err != nil || sqlReadDB.Ping() != nil {
+			dbStatus = "error"
+		}
+	}
 
 	chainStatus := "disabled"
 	var latestBlock uint64
 	if s.chain != nil {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
 		defer cancel()
-		if block, err := s.chain.LatestBlock(ctx); err == nil {
+		if block, err := s.chainCache.LatestBlock(ctx, s.chain); err == nil {
 			chainStatus = "ok"
 			latestBlock = block
 		} else {

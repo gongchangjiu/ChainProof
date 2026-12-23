@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import Icon from "../components/Icon";
 import { Badge, EmptyState, Field, Spinner, StatCard } from "../components/ui";
-import { fetchMyProfile, fetchStudentStats, updateMyProfile } from "../lib/api";
+import {
+  fetchMyProfile,
+  fetchStudentStats,
+  getCachedApiUser,
+  updateMyProfile
+} from "../lib/api";
+import { formatDateTime } from "../lib/format";
 
 const EMPTY_FORM = {
   name: "",
@@ -11,21 +17,9 @@ const EMPTY_FORM = {
 };
 
 function roleLabel(role) {
-  if (role === "teacher") return "教师";
+  if (role === "teacher") return "项目负责人";
   if (role === "admin") return "管理员";
-  return "学生";
-}
-
-function formatTime(value) {
-  if (!value) return "—";
-  return new Date(value).toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  });
+  return "研究者";
 }
 
 export default function Profile({ wallet, roles, notify }) {
@@ -50,7 +44,24 @@ export default function Profile({ wallet, roles, notify }) {
       setLoading(true);
       setError("");
       try {
-        const user = await fetchMyProfile(wallet);
+        const cachedUser = getCachedApiUser(wallet);
+        let user;
+        let statsData = null;
+
+        if (cachedUser?.id) {
+          const [profileResult, statsResult] = await Promise.all([
+            fetchMyProfile(wallet),
+            fetchStudentStats(wallet, cachedUser.id).catch(() => null)
+          ]);
+          user = profileResult;
+          statsData = statsResult;
+        } else {
+          user = await fetchMyProfile(wallet);
+          if (!cancelled && user?.id) {
+            statsData = await fetchStudentStats(wallet, user.id).catch(() => null);
+          }
+        }
+
         if (cancelled) return;
         setProfile(user);
         setForm({
@@ -59,15 +70,7 @@ export default function Profile({ wallet, roles, notify }) {
           email: user?.email || "",
           department: user?.department || ""
         });
-
-        if (user?.id) {
-          try {
-            const statsData = await fetchStudentStats(wallet, user.id);
-            if (!cancelled) setStats(statsData);
-          } catch {
-            if (!cancelled) setStats(null);
-          }
-        }
+        setStats(statsData);
       } catch (loadError) {
         if (!cancelled) setError(loadError?.message || "读取个人资料失败");
       } finally {
@@ -136,10 +139,10 @@ export default function Profile({ wallet, roles, notify }) {
         <div className="card-head">
           <div>
             <h2>个人资料</h2>
-            <p>姓名、学号、邮箱与院系只保存在后端，不上链；链上身份仍以钱包地址为准。</p>
+            <p>姓名、成员编号、邮箱与院系只保存在后端，不上链；链上身份仍以钱包地址为准。</p>
           </div>
           <Badge tone={roles?.teacher ? "success" : "info"}>
-            {roles?.teacher ? "教师权限" : "学生/访客"}
+            {roles?.teacher ? "项目负责人权限" : "研究者/访客"}
           </Badge>
         </div>
 
@@ -175,22 +178,22 @@ export default function Profile({ wallet, roles, notify }) {
                     {roleLabel(profile?.role)}
                   </Badge>
                   {profile?.chainAuthorized ? (
-                    <Badge tone="success">链上学生角色</Badge>
+                    <Badge tone="success">链上研究者角色</Badge>
                   ) : (
-                    <Badge tone="neutral">未获链上学生角色</Badge>
+                    <Badge tone="neutral">未获链上研究者角色</Badge>
                   )}
                 </div>
               </div>
               <div>
                 <span className="muted small">创建时间</span>
-                <span>{formatTime(profile?.createdAt)}</span>
+                <span>{formatDateTime(profile?.createdAt)}</span>
               </div>
             </div>
 
             <form className="form-stack" onSubmit={handleSubmit}>
               <Field
                 label="姓名"
-                hint={roles?.teacher ? "教师可自行维护" : "由教师通过名单维护，学生不能自行修改"}
+                hint={roles?.teacher ? "项目负责人可自行维护" : "由项目负责人通过名单维护，研究者不能自行修改"}
               >
                 <input
                   className="input"
@@ -201,8 +204,8 @@ export default function Profile({ wallet, roles, notify }) {
                 />
               </Field>
               <Field
-                label="学号 / 工号"
-                hint={roles?.teacher ? "教师可自行维护" : "由教师通过名单维护"}
+                label="成员编号"
+                hint={roles?.teacher ? "项目负责人可自行维护" : "由项目负责人通过名单维护"}
               >
                 <input
                   className="input"
@@ -267,7 +270,7 @@ export default function Profile({ wallet, roles, notify }) {
 
       {stats ? (
         <section className="stats-grid">
-          <StatCard label="我的存证" value={stats.submissions ?? 0} icon="shield" tone="indigo" />
+          <StatCard label="我的留证" value={stats.submissions ?? 0} icon="shield" tone="indigo" />
           <StatCard label="逾期提交" value={stats.late ?? 0} icon="clock" tone="amber" />
           <StatCard label="重复哈希" value={stats.duplicate ?? 0} icon="alert" tone="rose" />
         </section>

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -116,7 +117,7 @@ func (s *Server) authLogin(c *gin.Context) {
 		fail(c, http.StatusForbidden, 40301, "账户已被禁用")
 		return
 	}
-	s.reconcileChainTeacherRole(user)
+	s.reconcileChainTeacherRoleWithContext(c.Request.Context(), user)
 
 	token, err := s.jwt.Issue(*user)
 	if err != nil {
@@ -166,7 +167,6 @@ func (s *Server) authRefresh(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, 40101, "未登录")
 		return
 	}
-	s.reconcileChainTeacherRole(&user)
 
 	token, err := s.jwt.Issue(user)
 	if err != nil {
@@ -187,28 +187,59 @@ func (s *Server) authMe(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, 40101, "未登录")
 		return
 	}
-	s.reconcileChainTeacherRole(&user)
 	respondOK(c, user)
 }
 
+const (
+	teacherRoleSuccessTTL = time.Minute
+	teacherRoleFailTTL    = 5 * time.Second
+)
+
 // reconcileChainTeacherRole 以链上 TEACHER_ROLE 为最终依据，修正后端角色。
-// 这样通过 Remix/Hardhat 在链上授权的教师也能使用教师接口，而链上被撤销的教师会被降级。
+// 这样通过 Remix/Hardhat 在链上授权的项目负责人也能使用相应接口，而链上被撤销权限的项目负责人会被降级。
 func (s *Server) reconcileChainTeacherRole(user *model.User) {
+	s.reconcileChainTeacherRoleWithContext(context.Background(), user)
+}
+
+func (s *Server) reconcileChainTeacherRoleWithContext(parent context.Context, user *model.User) {
 	if s.chain == nil || user == nil || user.Role == "admin" {
 		return
 	}
 
-	isTeacher, cached := s.cachedTeacherRole(user.WalletAddress)
-	if !cached {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		onChain, err := s.chain.HasRole(ctx, chain.TeacherRoleHash(), user.WalletAddress)
-		if err != nil {
-			log.Printf("reconcile teacher role failed for %s: %v", user.WalletAddress, err)
+	isTeacher, cached, failed := s.cachedTeacherRole(user.WalletAddress)
+	if cached {
+		if failed {
 			return
 		}
-		isTeacher = onChain
-		s.storeTeacherRole(user.WalletAddress, isTeacher)
+	} else {
+		if parent == nil {
+			parent = context.Background()
+		}
+		key := strings.ToLower(user.WalletAddress)
+		gen := s.roleGen.Load()
+		sfKey := fmt.Sprintf("%d:%s", gen, key)
+		ch := s.roleGroup.DoChan(sfKey, func() (interface{}, error) {
+			rpcCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
+			defer cancel()
+			onChain, err := s.chain.HasRole(rpcCtx, chain.TeacherRoleHash(), user.WalletAddress)
+			if err != nil {
+				log.Printf("reconcile teacher role failed for %s: %v", user.WalletAddress, err)
+				// 短暂退避缓存失败结果，避免主链节点宕机时拖死所有受保护接口（包括 /handover/*）。
+				s.storeTeacherRoleFailure(user.WalletAddress, gen)
+				return false, err
+			}
+			s.storeTeacherRole(user.WalletAddress, onChain, gen)
+			return onChain, nil
+		})
+		select {
+		case <-parent.Done():
+			return
+		case res := <-ch:
+			if res.Err != nil || s.roleGen.Load() != gen {
+				return
+			}
+			isTeacher = res.Val.(bool)
+		}
 	}
 
 	desired := "student"
@@ -226,25 +257,43 @@ func (s *Server) reconcileChainTeacherRole(user *model.User) {
 	log.Printf("reconciled user %s role to %s from chain", user.WalletAddress, desired)
 }
 
-func (s *Server) cachedTeacherRole(address string) (bool, bool) {
+func (s *Server) cachedTeacherRole(address string) (teacher bool, ok bool, failed bool) {
 	key := strings.ToLower(address)
 	s.roleCacheMu.Lock()
 	defer s.roleCacheMu.Unlock()
 	entry, exists := s.roleCache[key]
 	if !exists || time.Now().After(entry.expires) {
 		delete(s.roleCache, key)
-		return false, false
+		return false, false, false
 	}
-	return entry.teacher, true
+	return entry.teacher, true, entry.failed
 }
 
-func (s *Server) storeTeacherRole(address string, teacher bool) {
+func (s *Server) storeTeacherRole(address string, teacher bool, expectedGen uint64) {
+	s.storeTeacherRoleEntry(address, roleCacheEntry{
+		teacher: teacher,
+		expires: time.Now().Add(teacherRoleSuccessTTL),
+	}, expectedGen)
+}
+
+func (s *Server) storeTeacherRoleFailure(address string, expectedGen uint64) {
+	s.storeTeacherRoleEntry(address, roleCacheEntry{
+		failed:  true,
+		expires: time.Now().Add(teacherRoleFailTTL),
+	}, expectedGen)
+}
+
+func (s *Server) storeTeacherRoleEntry(address string, entry roleCacheEntry, expectedGen uint64) {
 	key := strings.ToLower(address)
 	s.roleCacheMu.Lock()
 	defer s.roleCacheMu.Unlock()
+	if s.roleGen.Load() != expectedGen {
+		return
+	}
 	if len(s.roleCache) >= 4096 {
-		for itemKey, entry := range s.roleCache {
-			if time.Now().After(entry.expires) {
+		now := time.Now()
+		for itemKey, item := range s.roleCache {
+			if now.After(item.expires) {
 				delete(s.roleCache, itemKey)
 			}
 		}
@@ -253,7 +302,7 @@ func (s *Server) storeTeacherRole(address string, teacher bool) {
 			s.roleCache = make(map[string]roleCacheEntry)
 		}
 	}
-	s.roleCache[key] = roleCacheEntry{teacher: teacher, expires: time.Now().Add(time.Minute)}
+	s.roleCache[key] = entry
 }
 
 func (s *Server) invalidateTeacherRole(address string) {
@@ -262,6 +311,7 @@ func (s *Server) invalidateTeacherRole(address string) {
 	}
 	s.roleCacheMu.Lock()
 	defer s.roleCacheMu.Unlock()
+	s.roleGen.Add(1)
 	delete(s.roleCache, strings.ToLower(address))
 }
 
@@ -283,7 +333,7 @@ func (s *Server) updateMe(c *gin.Context) {
 	}
 
 	if user.Role == "student" && (request.Name != nil || request.StudentNo != nil) {
-		fail(c, http.StatusForbidden, 40301, "学生姓名和学号由教师维护，不能自行修改")
+		fail(c, http.StatusForbidden, 40301, "研究者姓名和成员编号由项目负责人维护，不能自行修改")
 		return
 	}
 

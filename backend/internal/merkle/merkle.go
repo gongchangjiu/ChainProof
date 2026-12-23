@@ -2,12 +2,12 @@ package merkle
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
-	"math/big"
+	"hash"
 
-	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/crypto"
+	"golang.org/x/crypto/sha3"
 )
 
 // Entry 必须与前端/合约文档中的叶子公式一致：
@@ -20,42 +20,53 @@ type Entry struct {
 	Timestamp    uint64
 }
 
-var leafArgs = abi.Arguments{
-	{Name: "submissionId", Type: mustType("uint256")},
-	{Name: "assignmentId", Type: mustType("uint256")},
-	{Name: "fileHash", Type: mustType("bytes32")},
-	{Name: "submitter", Type: mustType("address")},
-	{Name: "timestamp", Type: mustType("uint64")},
+type keccakScratch struct {
+	h       hash.Hash
+	encoded [160]byte
+	pair    [64]byte
+	digest  [32]byte
 }
 
-func mustType(name string) abi.Type {
-	typ, err := abi.NewType(name, "", nil)
-	if err != nil {
-		panic(err)
+func newKeccakScratch() *keccakScratch {
+	return &keccakScratch{h: sha3.NewLegacyKeccak256()}
+}
+
+func (k *keccakScratch) leaf(entry Entry) common.Hash {
+	clear(k.encoded[:])
+	binary.BigEndian.PutUint64(k.encoded[24:32], entry.SubmissionID)
+	binary.BigEndian.PutUint64(k.encoded[56:64], entry.AssignmentID)
+	copy(k.encoded[64:96], entry.FileHash[:])
+	copy(k.encoded[108:128], entry.Submitter[:])
+	binary.BigEndian.PutUint64(k.encoded[152:160], entry.Timestamp)
+
+	k.h.Reset()
+	_, _ = k.h.Write(k.encoded[:])
+	k.h.Sum(k.digest[:0])
+
+	var out common.Hash
+	k.h.Reset()
+	_, _ = k.h.Write(k.digest[:])
+	k.h.Sum(out[:0])
+	return out
+}
+
+func (k *keccakScratch) hashPair(a, b common.Hash) common.Hash {
+	if bytes.Compare(a[:], b[:]) <= 0 {
+		copy(k.pair[:32], a[:])
+		copy(k.pair[32:], b[:])
+	} else {
+		copy(k.pair[:32], b[:])
+		copy(k.pair[32:], a[:])
 	}
-	return typ
+	var out common.Hash
+	k.h.Reset()
+	_, _ = k.h.Write(k.pair[:])
+	k.h.Sum(out[:0])
+	return out
 }
 
 func Leaf(entry Entry) common.Hash {
-	encoded, err := leafArgs.Pack(
-		new(big.Int).SetUint64(entry.SubmissionID),
-		new(big.Int).SetUint64(entry.AssignmentID),
-		entry.FileHash,
-		entry.Submitter,
-		entry.Timestamp,
-	)
-	if err != nil {
-		panic(err)
-	}
-	first := crypto.Keccak256(encoded)
-	return common.BytesToHash(crypto.Keccak256(first))
-}
-
-func hashPair(a, b common.Hash) common.Hash {
-	if bytes.Compare(a[:], b[:]) <= 0 {
-		return common.BytesToHash(crypto.Keccak256(append(a[:], b[:]...)))
-	}
-	return common.BytesToHash(crypto.Keccak256(append(b[:], a[:]...)))
+	return newKeccakScratch().leaf(entry)
 }
 
 // Build 构造 Merkle 树；奇数节点时复制最后一个节点。
@@ -64,9 +75,10 @@ func Build(entries []Entry) (common.Hash, [][]common.Hash, error) {
 		return common.Hash{}, nil, errors.New("empty merkle tree")
 	}
 
+	scratch := newKeccakScratch()
 	leaves := make([]common.Hash, len(entries))
 	for i, entry := range entries {
-		leaves[i] = Leaf(entry)
+		leaves[i] = scratch.leaf(entry)
 	}
 
 	layers := [][]common.Hash{leaves}
@@ -78,7 +90,7 @@ func Build(entries []Entry) (common.Hash, [][]common.Hash, error) {
 			if i+1 < len(previous) {
 				right = previous[i+1]
 			}
-			next = append(next, hashPair(previous[i], right))
+			next = append(next, scratch.hashPair(previous[i], right))
 		}
 		layers = append(layers, next)
 	}
@@ -87,7 +99,7 @@ func Build(entries []Entry) (common.Hash, [][]common.Hash, error) {
 }
 
 func Proof(layers [][]common.Hash, index int) []common.Hash {
-	if index < 0 || index >= len(layers[0]) {
+	if len(layers) == 0 || index < 0 || index >= len(layers[0]) {
 		return nil
 	}
 
@@ -109,9 +121,18 @@ func Proof(layers [][]common.Hash, index int) []common.Hash {
 }
 
 func Verify(root, leaf common.Hash, proof []common.Hash) bool {
+	return root == ProofRoot(leaf, proof)
+}
+
+// ProofRoot folds a proof using the same sorted-pair rule as Build.
+func ProofRoot(leaf common.Hash, proof []common.Hash) common.Hash {
+	if len(proof) == 0 {
+		return leaf
+	}
+	scratch := newKeccakScratch()
 	current := leaf
 	for _, sibling := range proof {
-		current = hashPair(current, sibling)
+		current = scratch.hashPair(current, sibling)
 	}
-	return current == root
+	return current
 }

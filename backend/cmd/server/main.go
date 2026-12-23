@@ -8,9 +8,11 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
 	"chainproof/backend/internal/auth"
@@ -26,7 +28,10 @@ func main() {
 	config.LoadDotEnv(".env")
 
 	cfg := config.Load()
-	if cfg.JWTSecret == "dev-secret-change-me" {
+	if err := cfg.ValidateHandover(); err != nil {
+		log.Fatal(err)
+	}
+	if cfg.JWTSecret == config.DefaultJWTSecret {
 		log.Printf("warning: JWT_SECRET is using the insecure default; set JWT_SECRET in backend/.env before deployment")
 	}
 	if err := handler.ConfigureRedisRateLimit(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB); err != nil {
@@ -35,10 +40,15 @@ func main() {
 		log.Printf("redis rate limit enabled: addr=%s db=%d", cfg.RedisAddr, cfg.RedisDB)
 		defer handler.CloseRedisRateLimit()
 	}
-	db, err := database.Open(cfg.DatabaseDSN)
+	if os.Getenv("GIN_MODE") == "" && !strings.EqualFold(os.Getenv("APP_ENV"), "dev") {
+		gin.SetMode(gin.ReleaseMode)
+	}
+
+	dbHandles, err := database.OpenPair(cfg.DatabaseDSN)
 	if err != nil {
 		log.Fatalf("open database: %v", err)
 	}
+	db := dbHandles.Write
 
 	jwtManager := auth.NewManager(cfg.JWTSecret, cfg.JWTExpiry)
 
@@ -62,33 +72,64 @@ func main() {
 		} else {
 			chainClient = client
 			chainReader = client
-			defer chainClient.Close()
 			log.Printf("chain connected: rpc=%s contract=%s", cfg.ChainRPCURL, cfg.ContractAddress)
 		}
 	}
 
 	bootstrapUsers(db, cfg, chainReader)
 
-	server := handler.New(cfg, db, jwtManager, chainReader)
+	server := handler.NewWithReadDB(cfg, dbHandles.Write, dbHandles.Read, jwtManager, chainReader)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	var indexerWG sync.WaitGroup
 	if chainReader != nil && cfg.IndexerEnabled {
 		indexer := chain.NewIndexer(chainReader, db, cfg.IndexerInterval)
-		go indexer.Run(ctx)
+		startCtx, startCancel := context.WithTimeout(ctx, 5*time.Second)
+		if shouldUseDeploymentStartBlock(startCtx, cfg.ContractAddress, deployment, chainReader) {
+			indexer.SetStartBlock(deployment.DeploymentBlock)
+		}
+		startCancel()
+		indexer.SetOnReset(server.ResetChainCaches)
+		indexer.SetOnCheckpointState(server.UpdateChainCheckpointState)
+		indexerWG.Add(1)
+		go func() {
+			defer indexerWG.Done()
+			indexer.Run(ctx)
+		}()
 		log.Printf("chain indexer started: interval=%s", cfg.IndexerInterval)
 	}
 
+	// 按可配置上传上限给出宽松的读写超时，既防 Slowloris（ReadHeaderTimeout=15s），又不误伤大文件慢速上传与大导出。
+	ioTimeout := 180 * time.Second
+	if extraMB := cfg.MaxUploadBytes / (1 << 20); extraMB > 50 {
+		extra := time.Duration(extraMB-50) * 2 * time.Second
+		if ioTimeout+extra > 10*time.Minute {
+			ioTimeout = 10 * time.Minute
+		} else {
+			ioTimeout += extra
+		}
+	}
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.HTTPPort,
 		Handler:           server.Router(),
-		ReadHeaderTimeout: 5 * time.Second,
+		ReadHeaderTimeout: 15 * time.Second,
+		ReadTimeout:       ioTimeout,
+		WriteTimeout:      ioTimeout,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {
 		log.Printf("ChainProof API listening on http://127.0.0.1:%s", cfg.HTTPPort)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			cancel()
+			indexerWG.Wait()
+			server.Close()
+			_ = dbHandles.Close()
+			if chainClient != nil {
+				chainClient.Close()
+			}
 			log.Fatalf("http server: %v", err)
 		}
 	}()
@@ -98,10 +139,59 @@ func main() {
 	<-quit
 	log.Println("shutting down...")
 
-	cancel()
+	// 严格停机顺序：停 HTTP -> 停并等待 Indexer -> 刷审计并关闭 Server -> 关数据库 -> 关链客户端
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
 	_ = httpServer.Shutdown(shutdownCtx)
+
+	cancel()
+	indexerWG.Wait()
+	server.Close()
+	if err := dbHandles.Close(); err != nil {
+		log.Printf("close database failed: %v", err)
+	}
+	if chainClient != nil {
+		chainClient.Close()
+	}
+}
+
+// shouldUseDeploymentStartBlock 仅在合约地址、链 ID、创世块哈希与部署块哈希全部存在且与链上严格一致时才启用 DeploymentBlock 起点，
+// 任何身份字段缺失或无法验证时一律回退从 0 扫描，防止覆盖合约、切换测试链或部署块过期时漏扫早期历史事件。
+func shouldUseDeploymentStartBlock(ctx context.Context, contractAddress string, deployment *chain.Deployment, reader chain.Reader) bool {
+	if deployment == nil || deployment.DeploymentBlock == 0 || reader == nil {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(contractAddress), strings.TrimSpace(deployment.Address)) {
+		return false
+	}
+	if deployment.ChainID <= 0 {
+		return false
+	}
+	genesis := strings.TrimSpace(deployment.GenesisHash)
+	if genesis == "" {
+		return false
+	}
+	deployBlockHash := strings.TrimSpace(deployment.DeploymentBlockHash)
+	if deployBlockHash == "" {
+		return false
+	}
+	idReader, ok := reader.(chain.ChainIDReader)
+	if !ok {
+		return false
+	}
+	chainID, err := idReader.ChainID(ctx)
+	if err != nil || chainID == nil || !chainID.IsInt64() || chainID.Int64() != deployment.ChainID {
+		return false
+	}
+	actualGenesis, err := reader.BlockHash(ctx, 0)
+	if err != nil || !strings.EqualFold(strings.TrimSpace(actualGenesis), genesis) {
+		return false
+	}
+	actualDeployBlockHash, err := reader.BlockHash(ctx, deployment.DeploymentBlock)
+	if err != nil || !strings.EqualFold(strings.TrimSpace(actualDeployBlockHash), deployBlockHash) {
+		return false
+	}
+	return true
 }
 
 func bootstrapUsers(db *gorm.DB, cfg config.Config, chainReader chain.Reader) {

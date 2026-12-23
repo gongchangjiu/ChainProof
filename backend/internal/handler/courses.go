@@ -17,8 +17,8 @@ type createCourseRequest struct {
 
 func (s *Server) listCourses(c *gin.Context) {
 	var courses []model.Course
-	if err := s.db.Order("id DESC").Find(&courses).Error; err != nil {
-		fail(c, http.StatusInternalServerError, 50001, "查询课程失败")
+	if err := s.readDB.Order("id DESC").Find(&courses).Error; err != nil {
+		fail(c, http.StatusInternalServerError, 50001, "查询研究项目失败")
 		return
 	}
 	respondOK(c, courses)
@@ -27,13 +27,13 @@ func (s *Server) listCourses(c *gin.Context) {
 func (s *Server) getCourse(c *gin.Context) {
 	id, ok := parseID(c.Param("id"))
 	if !ok {
-		fail(c, http.StatusBadRequest, 40001, "课程 ID 不正确")
+		fail(c, http.StatusBadRequest, 40001, "研究项目 ID 不正确")
 		return
 	}
 
 	var course model.Course
-	if err := s.db.First(&course, id).Error; err != nil {
-		fail(c, http.StatusNotFound, 40401, "课程不存在")
+	if err := s.readDB.First(&course, id).Error; err != nil {
+		fail(c, http.StatusNotFound, 40401, "研究项目不存在")
 		return
 	}
 	respondOK(c, course)
@@ -48,17 +48,17 @@ func (s *Server) createCourse(c *gin.Context) {
 	code := strings.TrimSpace(request.Code)
 	name := strings.TrimSpace(request.Name)
 	if code == "" || name == "" {
-		fail(c, http.StatusBadRequest, 40001, "课程代码和名称不能为空")
+		fail(c, http.StatusBadRequest, 40001, "研究项目代码和名称不能为空")
 		return
 	}
 
 	var count int64
 	if err := s.db.Model(&model.Course{}).Where("code = ?", code).Count(&count).Error; err != nil {
-		fail(c, http.StatusInternalServerError, 50001, "检查课程失败")
+		fail(c, http.StatusInternalServerError, 50001, "检查研究项目失败")
 		return
 	}
 	if count > 0 {
-		fail(c, http.StatusConflict, 40901, "课程代码已存在")
+		fail(c, http.StatusConflict, 40901, "研究项目代码已存在")
 		return
 	}
 
@@ -70,7 +70,7 @@ func (s *Server) createCourse(c *gin.Context) {
 		TeacherID: user.ID,
 	}
 	if err := s.db.Create(&course).Error; err != nil {
-		fail(c, http.StatusInternalServerError, 50001, "创建课程失败")
+		fail(c, http.StatusInternalServerError, 50001, "创建研究项目失败")
 		return
 	}
 
@@ -81,7 +81,7 @@ func (s *Server) createCourse(c *gin.Context) {
 func (s *Server) updateCourse(c *gin.Context) {
 	id, ok := parseID(c.Param("id"))
 	if !ok {
-		fail(c, http.StatusBadRequest, 40001, "课程 ID 不正确")
+		fail(c, http.StatusBadRequest, 40001, "研究项目 ID 不正确")
 		return
 	}
 
@@ -96,11 +96,11 @@ func (s *Server) updateCourse(c *gin.Context) {
 
 	var course model.Course
 	if err := s.db.First(&course, id).Error; err != nil {
-		fail(c, http.StatusNotFound, 40401, "课程不存在")
+		fail(c, http.StatusNotFound, 40401, "研究项目不存在")
 		return
 	}
 	if !s.canManageCourse(c, course) {
-		fail(c, http.StatusForbidden, 40301, "只能修改自己创建的课程")
+		fail(c, http.StatusForbidden, 40301, "只能修改自己创建的研究项目")
 		return
 	}
 
@@ -108,11 +108,11 @@ func (s *Server) updateCourse(c *gin.Context) {
 	if code := strings.TrimSpace(request.Code); code != "" && code != course.Code {
 		var count int64
 		if err := s.db.Model(&model.Course{}).Where("code = ? AND id <> ?", code, course.ID).Count(&count).Error; err != nil {
-			fail(c, http.StatusInternalServerError, 50001, "检查课程失败")
+			fail(c, http.StatusInternalServerError, 50001, "检查研究项目失败")
 			return
 		}
 		if count > 0 {
-			fail(c, http.StatusConflict, 40901, "课程代码已存在")
+			fail(c, http.StatusConflict, 40901, "研究项目代码已存在")
 			return
 		}
 		updates["code"] = code
@@ -129,7 +129,7 @@ func (s *Server) updateCourse(c *gin.Context) {
 	}
 
 	if err := s.db.Model(&course).Updates(updates).Error; err != nil {
-		fail(c, http.StatusInternalServerError, 50001, "更新课程失败")
+		fail(c, http.StatusInternalServerError, 50001, "更新研究项目失败")
 		return
 	}
 	s.db.First(&course, id)
@@ -141,17 +141,17 @@ func (s *Server) updateCourse(c *gin.Context) {
 func (s *Server) deleteCourse(c *gin.Context) {
 	id, ok := parseID(c.Param("id"))
 	if !ok {
-		fail(c, http.StatusBadRequest, 40001, "课程 ID 不正确")
+		fail(c, http.StatusBadRequest, 40001, "研究项目 ID 不正确")
 		return
 	}
 
 	var course model.Course
 	if err := s.db.First(&course, id).Error; err != nil {
-		fail(c, http.StatusNotFound, 40401, "课程不存在")
+		fail(c, http.StatusNotFound, 40401, "研究项目不存在")
 		return
 	}
 	if !s.canManageCourse(c, course) {
-		fail(c, http.StatusForbidden, 40301, "只能删除自己创建的课程")
+		fail(c, http.StatusForbidden, 40301, "只能删除自己创建的研究项目")
 		return
 	}
 
@@ -159,16 +159,16 @@ func (s *Server) deleteCourse(c *gin.Context) {
 	if err := s.db.Model(&model.Assignment{}).
 		Where("course_id = ? OR course = ?", course.ID, course.Name).
 		Count(&assignmentCount).Error; err != nil {
-		fail(c, http.StatusInternalServerError, 50001, "检查课程作业失败")
+		fail(c, http.StatusInternalServerError, 50001, "检查研究项目下成果任务失败")
 		return
 	}
 	if assignmentCount > 0 {
-		fail(c, http.StatusConflict, 40901, "课程下还有作业，不能删除")
+		fail(c, http.StatusConflict, 40901, "研究项目下还有成果任务，不能删除")
 		return
 	}
 
 	if err := s.db.Delete(&model.Course{}, course.ID).Error; err != nil {
-		fail(c, http.StatusInternalServerError, 50001, "删除课程失败")
+		fail(c, http.StatusInternalServerError, 50001, "删除研究项目失败")
 		return
 	}
 
@@ -176,8 +176,8 @@ func (s *Server) deleteCourse(c *gin.Context) {
 	respondOK(c, gin.H{"id": course.ID, "deleted": true})
 }
 
-// canManageCourse 管理员可管理全部课程；教师只能管理自己创建的课程。
-// TeacherID 为 0 的旧数据允许教师维护，避免升级后无法编辑。
+// canManageCourse 管理员可管理全部研究项目；项目负责人只能管理自己创建的研究项目。
+// TeacherID 为 0 的旧数据允许项目负责人维护，避免升级后无法编辑。
 func (s *Server) canManageCourse(c *gin.Context, course model.Course) bool {
 	user, _ := currentUser(c)
 	if user.Role == "admin" {

@@ -35,6 +35,46 @@ type Reader interface {
 	BatchEvents(context.Context, uint64, uint64) ([]BatchEvent, error)
 }
 
+// AssignmentByIDReader 为可选单条查询接口，用于 O(1) 验证单个链上任务是否存在。
+type AssignmentByIDReader interface {
+	AssignmentByID(context.Context, uint64) (*Assignment, error)
+}
+
+// ChainIDReader 为可选链 ID 查询接口，用于校验部署清单与目标链身份一致。
+type ChainIDReader interface {
+	ChainID(context.Context) (*big.Int, error)
+}
+
+// IndexedEventKind 标识合并拉取后的链上事件类型。
+type IndexedEventKind uint8
+
+const (
+	EventAssignmentCreated IndexedEventKind = iota + 1
+	EventAssignmentStatusChanged
+	EventStudentAuthorized
+	EventSubmitted
+	EventBatchAnchored
+)
+
+// IndexedEvent 表示按 (BlockNumber, LogIndex) 排序后的单条链上事件。
+type IndexedEvent struct {
+	Kind        IndexedEventKind
+	BlockNumber uint64
+	LogIndex    uint
+
+	Assignment   Assignment
+	StatusChange AssignmentStatusChange
+	StudentAuth  StudentAuthorization
+	Submitted    SubmittedEvent
+	Batch        BatchEvent
+}
+
+// BatchEventReader 为可选高效事件读取接口：单次多 topic eth_getLogs + 单次 LatestHeader。
+type BatchEventReader interface {
+	LatestHeader(context.Context) (uint64, string, error)
+	FetchEvents(context.Context, uint64, uint64) ([]IndexedEvent, error)
+}
+
 type Client struct {
 	eth      *ethclient.Client
 	contract abi.ABI
@@ -61,6 +101,10 @@ func NewClient(rpcURL, contractAddress string, abiJSON []byte) (*Client, error) 
 		contract: contractABI,
 		address:  common.HexToAddress(contractAddress),
 	}, nil
+}
+
+func (c *Client) ChainID(ctx context.Context) (*big.Int, error) {
+	return c.eth.ChainID(ctx)
 }
 
 func (c *Client) Close() {
@@ -166,6 +210,30 @@ func (c *Client) Assignments(ctx context.Context) ([]Assignment, error) {
 		result[i] = tuple.toAssignment()
 	}
 	return result, nil
+}
+
+// AssignmentByID 调用合约现有 getAssignment(uint256) 实现 O(1) 单任务查询。
+func (c *Client) AssignmentByID(ctx context.Context, id uint64) (*Assignment, error) {
+	if _, err := c.method("getAssignment"); err != nil {
+		return nil, err
+	}
+	data, err := c.call(ctx, "getAssignment", new(big.Int).SetUint64(id))
+	if err != nil {
+		return nil, err
+	}
+
+	var wrapper struct {
+		Value assignmentTuple
+	}
+	if err := c.contract.UnpackIntoInterface(&wrapper, "getAssignment", data); err != nil {
+		return nil, fmt.Errorf("decode getAssignment: %w", err)
+	}
+
+	assignment := wrapper.Value.toAssignment()
+	if assignment.ID == 0 {
+		return nil, nil
+	}
+	return &assignment, nil
 }
 
 func (c *Client) Batches(ctx context.Context) ([]Batch, error) {
@@ -299,6 +367,18 @@ func (c *Client) LatestBlock(ctx context.Context) (uint64, error) {
 		return 0, err
 	}
 	return number, nil
+}
+
+// LatestHeader 通过单次 eth_getBlockByNumber("latest") 同时获取最新高度与区块哈希。
+func (c *Client) LatestHeader(ctx context.Context) (uint64, string, error) {
+	header, err := c.eth.HeaderByNumber(ctx, nil)
+	if err != nil {
+		return 0, "", err
+	}
+	if header == nil || header.Number == nil {
+		return 0, "", fmt.Errorf("latest block header is nil")
+	}
+	return header.Number.Uint64(), header.Hash().Hex(), nil
 }
 
 func (c *Client) BlockTime(ctx context.Context, number uint64) (time.Time, error) {

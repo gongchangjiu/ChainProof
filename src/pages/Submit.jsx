@@ -117,7 +117,7 @@ export default function Submit({
 
   async function handleSubmit() {
     if (!file || !hash || !selectedAssignment) {
-      notify("请先选择作业和文件", "error");
+      notify("请先选择成果任务和文件", "error");
       return;
     }
     if (!wallet || !contract) {
@@ -129,7 +129,7 @@ export default function Submit({
       return;
     }
     if (!roles.student) {
-      notify("当前账户没有学生角色，请联系教师授权", "error");
+      notify("当前账户没有研究者角色，请联系项目负责人授权", "error");
       return;
     }
     const trimmedUri = uri.trim();
@@ -142,9 +142,11 @@ export default function Submit({
     setError("");
 
     try {
-      const nonce = await readContract.nonces(wallet.account);
-      // 以链上最新区块时间为基准，避免链上时间被推进后签名过期
-      const latestBlock = await readContract.runner.getBlock("latest");
+      // 并发获取用户 nonce 与最新区块时间，减少一次链上串行 RTT
+      const [nonce, latestBlock] = await Promise.all([
+        readContract.nonces(wallet.account),
+        readContract.runner.getBlock("latest")
+      ]);
       const chainNow = Number(latestBlock?.timestamp) || Math.floor(Date.now() / 1000);
       const signatureDeadline = BigInt(chainNow + 3600);
       const payload = {
@@ -211,7 +213,7 @@ export default function Submit({
         duplicate: eventDuplicate
       });
 
-      notify("存证成功，记录已写入链上", "success");
+      notify("留证成功，记录已写入链上", "success");
       onRefresh();
     } catch (submitError) {
       const message =
@@ -236,7 +238,7 @@ export default function Submit({
         await confirmSubmissionOnServer(wallet, result.txHash, uploaded.fileId);
         linked = true;
         message = "文件已上传并关联到本次链上提交";
-        notify("原文已归档到后端并关联存证记录", "success");
+        notify("原文已归档到后端并关联留证记录", "success");
       } catch (linkError) {
         message = `文件已上传（fileId #${uploaded.fileId}），但关联失败：${
           linkError?.message || "未知错误"
@@ -265,7 +267,7 @@ export default function Submit({
         linked: true,
         message: "文件已关联到本次链上提交"
       });
-      notify("归档文件已关联到存证记录", "success");
+      notify("归档文件已关联到留证记录", "success");
     } catch (linkError) {
       const message = linkError?.message || "关联失败";
       setArchiveError(message);
@@ -286,7 +288,7 @@ export default function Submit({
             <span className="eyebrow-dot" />
             已写入区块
           </span>
-          <h1>存证成功</h1>
+          <h1>留证成功</h1>
           <p className="result-lead">
             这条记录已经绑定区块时间。任何持有原文件的人都可以重新计算哈希并验证。
           </p>
@@ -297,7 +299,7 @@ export default function Submit({
               <strong>#{result.id ?? "—"}</strong>
             </div>
             <div>
-              <span>作业</span>
+              <span>成果任务</span>
               <strong>{result.assignmentTitle}</strong>
             </div>
             <div>
@@ -325,7 +327,7 @@ export default function Submit({
           </div>
 
           <div className="result-flags">
-            {result.duplicate ? <Badge tone="danger">重复哈希</Badge> : <Badge tone="success">首次存证</Badge>}
+            {result.duplicate ? <Badge tone="danger">重复哈希</Badge> : <Badge tone="success">首次留证</Badge>}
             {result.late ? <Badge tone="warning">逾期提交</Badge> : <Badge tone="neutral">未逾期</Badge>}
           </div>
 
@@ -409,11 +411,11 @@ export default function Submit({
       <div className="card">
         <EmptyState
           icon="book"
-          title="还没有可提交的作业"
-          description="教师账户先创建作业后，学生才能提交存证。"
+          title="还没有可提交的成果任务"
+          description="项目负责人账户先创建成果任务后，研究者才能提交留证。"
           action={
             <button type="button" className="btn btn-primary" onClick={() => onNavigate("assignments")}>
-              去作业管理
+              去成果任务
             </button>
           }
         />
@@ -430,11 +432,11 @@ export default function Submit({
         <div className="card">
           <div className="card-head">
             <div>
-              <h2>选择作业</h2>
-              <p>存证记录会绑定到所选作业</p>
+              <h2>选择成果任务</h2>
+              <p>留证记录会绑定到所选成果任务</p>
             </div>
             <Badge tone={hasActive ? "success" : "warning"}>
-              {hasActive ? `${activeAssignments.length} 个可提交` : "暂无可提交作业"}
+              {hasActive ? `${activeAssignments.length} 个可提交` : "暂无可提交成果材料"}
             </Badge>
           </div>
 
@@ -579,11 +581,11 @@ export default function Submit({
 
           <div className="summary-list">
             <div className="summary-row">
-              <span>作业</span>
+              <span>成果任务</span>
               <strong>{selectedAssignment ? selectedAssignment.title : "未选择"}</strong>
             </div>
             <div className="summary-row">
-              <span>课程</span>
+              <span>研究项目</span>
               <strong>{selectedAssignment?.course || "—"}</strong>
             </div>
             <div className="summary-row">
@@ -614,7 +616,7 @@ export default function Submit({
             <div>
               <strong>EIP-712 签名</strong>
               <p>
-                钱包会对作业编号、文件哈希、文件名、链接、随机数和签名截止时间进行签名。
+                钱包会对任务编号、文件哈希、文件名、链接、随机数和签名截止时间进行签名。
                 合约验签通过后才写入记录，签名无法被重放。
               </p>
             </div>
@@ -624,7 +626,7 @@ export default function Submit({
             <div className="alert alert-info">
               <div>
                 <strong>需要连接钱包</strong>
-                <p>提交存证要用钱包私钥签名。请先在右上角连接 MetaMask。</p>
+                <p>提交留证要用钱包私钥签名。请先在右上角连接 MetaMask。</p>
               </div>
               <button type="button" className="btn btn-primary sm" onClick={onConnect}>
                 连接钱包
@@ -635,8 +637,8 @@ export default function Submit({
           {wallet && !roles.student ? (
             <div className="alert alert-warning">
               <div>
-                <strong>当前账户没有学生角色</strong>
-                <p>请让教师账户在“作业管理”中授权该地址后再提交。</p>
+                <strong>当前账户没有研究者角色</strong>
+                <p>请让项目负责人账户在“成果任务”中授权该地址后再提交。</p>
               </div>
             </div>
           ) : null}
@@ -663,7 +665,7 @@ export default function Submit({
             ) : (
               <>
                 <Icon name="upload" size={18} />
-                {duplicateInfo ? "仍然提交（标记为重复）" : "签名并提交存证"}
+                {duplicateInfo ? "仍然提交（标记为重复）" : "签名并提交留证"}
               </>
             )}
           </button>

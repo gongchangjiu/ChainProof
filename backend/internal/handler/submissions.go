@@ -69,7 +69,7 @@ func (s *Server) confirmSubmission(c *gin.Context) {
 	if assignmentErr == nil {
 		assignmentID = assignment.ID
 	} else if !errors.Is(assignmentErr, gorm.ErrRecordNotFound) {
-		fail(c, http.StatusInternalServerError, 50001, "查询作业失败")
+		fail(c, http.StatusInternalServerError, 50001, "查询成果任务失败")
 		return
 	}
 
@@ -81,13 +81,13 @@ func (s *Server) confirmSubmission(c *gin.Context) {
 	var submission model.Submission
 	err = s.db.Where("chain_submission_id = ?", chainSubmission.ID).First(&submission).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		fail(c, http.StatusInternalServerError, 50001, "查询提交记录失败")
+		fail(c, http.StatusInternalServerError, 50001, "查询留证记录失败")
 		return
 	}
 
 	submission.ChainSubmissionID = chainSubmission.ID
 	submission.ChainAssignmentID = chainSubmission.AssignmentID
-	// 索引器可能已回填本地作业映射；确认接口查不到时不要把它覆盖成 0。
+	// 索引器可能已回填本地成果任务映射；确认接口查不到时不要把它覆盖成 0。
 	if assignmentID != 0 {
 		submission.AssignmentID = assignmentID
 	}
@@ -105,12 +105,12 @@ func (s *Server) confirmSubmission(c *gin.Context) {
 
 	if submission.ID == 0 {
 		if err := s.db.Create(&submission).Error; err != nil {
-			fail(c, http.StatusInternalServerError, 50001, "保存提交记录失败")
+			fail(c, http.StatusInternalServerError, 50001, "保存留证记录失败")
 			return
 		}
 	} else {
 		if err := s.db.Save(&submission).Error; err != nil {
-			fail(c, http.StatusInternalServerError, 50001, "更新提交记录失败")
+			fail(c, http.StatusInternalServerError, 50001, "更新留证记录失败")
 			return
 		}
 	}
@@ -130,7 +130,7 @@ func (s *Server) confirmSubmission(c *gin.Context) {
 func (s *Server) listSubmissions(c *gin.Context) {
 	user, _ := currentUser(c)
 	page, pageSize := pagination(c)
-	query := s.db.Model(&model.Submission{})
+	query := s.readDB.Model(&model.Submission{})
 
 	if user.Role == "student" {
 		query = query.Where("user_id = ?", user.ID)
@@ -151,7 +151,7 @@ func (s *Server) listSubmissions(c *gin.Context) {
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
-		fail(c, http.StatusInternalServerError, 50001, "查询提交失败")
+		fail(c, http.StatusInternalServerError, 50001, "查询留证记录失败")
 		return
 	}
 
@@ -161,7 +161,7 @@ func (s *Server) listSubmissions(c *gin.Context) {
 		Offset((page - 1) * pageSize).
 		Limit(pageSize).
 		Find(&submissions).Error; err != nil {
-		fail(c, http.StatusInternalServerError, 50001, "查询提交失败")
+		fail(c, http.StatusInternalServerError, 50001, "查询留证记录失败")
 		return
 	}
 
@@ -176,13 +176,13 @@ func (s *Server) listSubmissions(c *gin.Context) {
 func (s *Server) getSubmission(c *gin.Context) {
 	id, ok := parseID(c.Param("id"))
 	if !ok {
-		fail(c, http.StatusBadRequest, 40001, "提交 ID 不正确")
+		fail(c, http.StatusBadRequest, 40001, "留证记录 ID 不正确")
 		return
 	}
 
 	var submission model.Submission
-	if err := s.db.First(&submission, id).Error; err != nil {
-		fail(c, http.StatusNotFound, 40401, "提交记录不存在")
+	if err := s.readDB.First(&submission, id).Error; err != nil {
+		fail(c, http.StatusNotFound, 40401, "留证记录不存在")
 		return
 	}
 
@@ -217,26 +217,26 @@ func (s *Server) submissionReceipt(c *gin.Context) {
 	s.respondSubmissionReceipt(c, submission)
 }
 
-// submissionReceiptByChainID 按链上提交编号返回收据，便于前端用链上记录直接导出 JSON 证据包。
+// submissionReceiptByChainID 按链上留证编号返回收据，便于前端用链上记录直接导出 JSON 证据包。
 func (s *Server) submissionReceiptByChainID(c *gin.Context) {
 	chainID, err := strconv.ParseUint(strings.TrimSpace(c.Param("chainId")), 10, 64)
 	if err != nil || chainID == 0 {
-		fail(c, http.StatusBadRequest, 40001, "链上提交编号不正确")
+		fail(c, http.StatusBadRequest, 40001, "链上留证记录编号不正确")
 		return
 	}
 
 	user, _ := currentUser(c)
 	var submission model.Submission
-	err = s.db.Where("chain_submission_id = ?", chainID).First(&submission).Error
+	err = s.readDB.Where("chain_submission_id = ?", chainID).First(&submission).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		// 索引器每 3 秒轮询一次；刚提交的记录可能还没有本地索引，回读链上再返回收据。
+		// 索引器每 3 秒轮询一次；刚留证的记录可能还没有本地索引，回读链上再返回收据。
 		pending, ok := s.lookupChainSubmission(c, chainID, user)
 		if !ok {
 			return
 		}
 		submission = pending
 	} else if err != nil {
-		fail(c, http.StatusInternalServerError, 50001, "查询提交记录失败")
+		fail(c, http.StatusInternalServerError, 50001, "查询留证记录失败")
 		return
 	} else if submission.UserID != user.ID && user.Role != "teacher" && user.Role != "admin" {
 		fail(c, http.StatusForbidden, 40301, "无权查看该记录")
@@ -245,10 +245,10 @@ func (s *Server) submissionReceiptByChainID(c *gin.Context) {
 	s.respondSubmissionReceipt(c, submission)
 }
 
-// lookupChainSubmission 在本地索引缺失时回读链上提交；先校验归属，避免兜底吞掉 403。
+// lookupChainSubmission 在本地索引缺失时回读链上留证记录；先校验归属，避免兜底吞掉 403。
 func (s *Server) lookupChainSubmission(c *gin.Context, chainID uint64, viewer model.User) (model.Submission, bool) {
 	if s.chain == nil {
-		fail(c, http.StatusNotFound, 40401, "提交记录不存在")
+		fail(c, http.StatusNotFound, 40401, "留证记录不存在")
 		return model.Submission{}, false
 	}
 
@@ -256,11 +256,11 @@ func (s *Server) lookupChainSubmission(c *gin.Context, chainID uint64, viewer mo
 	defer cancel()
 	onChain, err := s.chain.SubmissionByID(ctx, chainID)
 	if err != nil {
-		fail(c, http.StatusBadGateway, 50201, "读取链上提交失败: "+err.Error())
+		fail(c, http.StatusBadGateway, 50201, "读取链上留证记录失败: "+err.Error())
 		return model.Submission{}, false
 	}
 	if onChain == nil {
-		fail(c, http.StatusNotFound, 40401, "链上不存在该提交")
+		fail(c, http.StatusNotFound, 40401, "链上不存在该留证记录")
 		return model.Submission{}, false
 	}
 	if !strings.EqualFold(onChain.Submitter, viewer.WalletAddress) &&
@@ -286,11 +286,11 @@ func (s *Server) lookupChainSubmission(c *gin.Context, chainID uint64, viewer mo
 	}
 
 	var assignment model.Assignment
-	if err := s.db.Where("chain_assignment_id = ?", onChain.AssignmentID).First(&assignment).Error; err == nil {
+	if err := s.readDB.Where("chain_assignment_id = ?", onChain.AssignmentID).First(&assignment).Error; err == nil {
 		submission.AssignmentID = assignment.ID
 	}
 	var owner model.User
-	if err := s.db.Where("wallet_address = ?", common.HexToAddress(onChain.Submitter).Hex()).First(&owner).Error; err == nil {
+	if err := s.readDB.Where("wallet_address = ?", common.HexToAddress(onChain.Submitter).Hex()).First(&owner).Error; err == nil {
 		submission.UserID = owner.ID
 	} else if strings.EqualFold(onChain.Submitter, viewer.WalletAddress) {
 		submission.UserID = viewer.ID
@@ -301,7 +301,7 @@ func (s *Server) lookupChainSubmission(c *gin.Context, chainID uint64, viewer mo
 func (s *Server) respondSubmissionReceipt(c *gin.Context, submission model.Submission) {
 	var assignment model.Assignment
 	if submission.AssignmentID != 0 {
-		_ = s.db.First(&assignment, submission.AssignmentID).Error
+		_ = s.readDB.First(&assignment, submission.AssignmentID).Error
 	}
 
 	proof, hasProof := s.findProofForSubmission(submission.ChainSubmissionID)
@@ -318,13 +318,13 @@ func (s *Server) respondSubmissionReceipt(c *gin.Context, submission model.Submi
 func (s *Server) loadPermittedSubmission(c *gin.Context) (model.Submission, bool) {
 	id, ok := parseID(c.Param("id"))
 	if !ok {
-		fail(c, http.StatusBadRequest, 40001, "提交 ID 不正确")
+		fail(c, http.StatusBadRequest, 40001, "留证记录 ID 不正确")
 		return model.Submission{}, false
 	}
 
 	var submission model.Submission
-	if err := s.db.First(&submission, id).Error; err != nil {
-		fail(c, http.StatusNotFound, 40401, "提交记录不存在")
+	if err := s.readDB.First(&submission, id).Error; err != nil {
+		fail(c, http.StatusNotFound, 40401, "留证记录不存在")
 		return model.Submission{}, false
 	}
 
@@ -340,10 +340,14 @@ func (s *Server) findProofForSubmission(chainSubmissionID uint64) (gin.H, bool) 
 	if result, ok := s.findProofFromIndex(chainSubmissionID); ok {
 		return result, true
 	}
+	// 启动回填已完成时，所有历史清单均已展开至 batch_manifest_entries，未命中直接返回，避免全表反序列化。
+	if s.manifestEntriesBackfilled.Load() {
+		return nil, false
+	}
 
-	// 兼容升级前已保存、但尚未展开到 batch_manifest_entries 的旧清单。
+	// 兼容升级前已保存、且回填尚未完成时的旧清单。
 	var manifests []model.BatchManifest
-	if err := s.db.Order("id DESC").Find(&manifests).Error; err != nil {
+	if err := s.readDB.Order("id DESC").Find(&manifests).Error; err != nil {
 		return nil, false
 	}
 
@@ -358,7 +362,7 @@ func (s *Server) findProofForSubmission(chainSubmissionID uint64) (gin.H, bool) 
 			}
 
 			var batch model.Batch
-			if err := s.db.First(&batch, record.BatchID).Error; err != nil {
+			if err := s.readDB.First(&batch, record.BatchID).Error; err != nil {
 				continue
 			}
 			if batch.ChainBatchID == 0 || batch.Root == "" {
@@ -383,49 +387,68 @@ func (s *Server) findProofForSubmission(chainSubmissionID uint64) (gin.H, bool) 
 }
 
 func (s *Server) findProofFromIndex(chainSubmissionID uint64) (gin.H, bool) {
-	var row model.BatchManifestEntry
-	if err := s.db.Where("submission_id = ?", chainSubmissionID).
-		Order("batch_id DESC").
-		First(&row).Error; err != nil {
-		return nil, false
-	}
+	// 首轮仅取最新 1 条（覆盖绝大多数直接命中场景），仅在最新批次无效时再按游标分段向历史回退，
+	// 避免被反复全量锚定的历史记录一次加载全部候选行与 ProofJSON。
+	var cursorBatchID uint
+	hasCursor := false
+	pageSize := 1
 
-	var batch model.Batch
-	if err := s.db.First(&batch, row.BatchID).Error; err != nil {
-		return nil, false
-	}
-	if batch.ChainBatchID == 0 || batch.Root == "" {
-		return nil, false
-	}
+	for {
+		query := s.readDB.Where("submission_id = ?", chainSubmissionID)
+		if hasCursor {
+			query = query.Where("batch_id < ?", cursorBatchID)
+		}
+		var rows []model.BatchManifestEntry
+		if err := query.Order("batch_id DESC").Limit(pageSize).Find(&rows).Error; err != nil || len(rows) == 0 {
+			return nil, false
+		}
 
-	var proof []string
-	if err := json.Unmarshal([]byte(row.ProofJSON), &proof); err != nil {
-		return nil, false
-	}
-	proofHashes := make([]common.Hash, len(proof))
-	for i, node := range proof {
-		proofHashes[i] = common.HexToHash(node)
-	}
-	if !merkle.Verify(common.HexToHash(batch.Root), common.HexToHash(row.Leaf), proofHashes) {
-		return nil, false
-	}
+		for _, row := range rows {
+			var batch model.Batch
+			if err := s.readDB.First(&batch, row.BatchID).Error; err != nil {
+				continue
+			}
+			if batch.ChainBatchID == 0 || batch.Root == "" {
+				continue
+			}
 
-	entry := merkle.ManifestEntry{
-		SubmissionID: row.SubmissionID,
-		AssignmentID: row.AssignmentID,
-		FileName:     row.FileName,
-		FileHash:     row.FileHash,
-		Submitter:    row.Submitter,
-		Timestamp:    row.Timestamp,
-		Leaf:         row.Leaf,
-		Proof:        proof,
+			var proof []string
+			if err := json.Unmarshal([]byte(row.ProofJSON), &proof); err != nil {
+				continue
+			}
+			proofHashes := make([]common.Hash, len(proof))
+			for i, node := range proof {
+				proofHashes[i] = common.HexToHash(node)
+			}
+			if !merkle.Verify(common.HexToHash(batch.Root), common.HexToHash(row.Leaf), proofHashes) {
+				continue
+			}
+
+			entry := merkle.ManifestEntry{
+				SubmissionID: row.SubmissionID,
+				AssignmentID: row.AssignmentID,
+				FileName:     row.FileName,
+				FileHash:     row.FileHash,
+				Submitter:    row.Submitter,
+				Timestamp:    row.Timestamp,
+				Leaf:         row.Leaf,
+				Proof:        proof,
+			}
+			return gin.H{
+				"batchId":      batch.ChainBatchID,
+				"localBatchId": batch.ID,
+				"root":         batch.Root,
+				"entry":        entry,
+			}, true
+		}
+
+		if len(rows) < pageSize {
+			return nil, false
+		}
+		cursorBatchID = rows[len(rows)-1].BatchID
+		hasCursor = true
+		pageSize = 8
 	}
-	return gin.H{
-		"batchId":      batch.ChainBatchID,
-		"localBatchId": batch.ID,
-		"root":         batch.Root,
-		"entry":        entry,
-	}, true
 }
 
 func isTxHash(value string) bool {

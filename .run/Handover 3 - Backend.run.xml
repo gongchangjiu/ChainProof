@@ -1,0 +1,10 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration name="Handover 3 - Backend" type="GoApplicationRunConfiguration" factoryName="Go Application">
+    <module name="ChainProof-handover" />
+    <working_directory value="$PROJECT_DIR$/backend" />
+    <kind value="PACKAGE" />
+    <package value="chainproof/backend/cmd/server" />
+    <directory value="$PROJECT_DIR$/backend/cmd/server" />
+    <method v="2" />
+  </configuration>
+</component>

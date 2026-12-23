@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f3f1ea" />
+    <meta name="referrer" content="no-referrer" />
+    <title>交付凭证核验 · ChainProof</title>
+  </head>
+  <body>
+    <div class="workspace">
+      <header class="page-header">
+        <span class="brand">ChainProof</span>
+        <h1>交付凭证核验</h1>
+        <p>核对 PDF 原件、交付与签收签名，以及登记合约中的锚定记录。</p>
+      </header>
+
+      <main class="layout">
+        <section class="panel" aria-labelledby="materials-heading">
+          <h2 id="materials-heading">核验材料</h2>
+          <form id="verification-form">
+            <fieldset id="verification-fields">
+              <div class="field">
+                <label for="pdf">PDF 原件</label>
+                <input id="pdf" name="pdf" type="file" accept=".pdf,application/pdf" required />
+              </div>
+              <div class="field">
+                <label for="credential">交付凭证</label>
+                <input id="credential" name="credential" type="file" accept=".json,application/json" required />
+              </div>
+              <div class="field">
+                <label for="trust">可信部署清单</label>
+                <p id="trust-hint" class="hint">请选择从可信渠道单独取得、包含交付方与接收方地址的部署清单 JSON。</p>
+                <input id="trust" name="trust" type="file" accept=".json,application/json" aria-describedby="trust-hint" required />
+              </div>
+              <div class="field">
+                <label for="parent-credential">父版凭证 <span class="optional">可选</span></label>
+                <p id="parent-hint" class="hint">核验 v2 时可提供 v1 凭证，复核两版的父承诺关系。</p>
+                <input id="parent-credential" name="parentCredential" type="file" accept=".json,application/json" aria-describedby="parent-hint" />
+              </div>
+              <div class="field rpc-field">
+                <label for="rpc">只读 RPC 地址</label>
+                <p id="rpc-hint" class="hint">文件在浏览器中读取。RPC 只用于查询链上记录。</p>
+                <input id="rpc" name="rpc" type="url" value="http://127.0.0.1:18545" spellcheck="false" autocomplete="off" aria-describedby="rpc-hint" required />
+              </div>
+              <button id="verify" type="submit">开始核验</button>
+            </fieldset>
+          </form>
+        </section>
+
+        <section class="panel result-panel" aria-labelledby="result-heading">
+          <h2 id="result-heading">核验结果</h2>
+          <div id="result-summary" class="result-summary" role="status" aria-atomic="true" data-status="idle">
+            <p id="result-status" class="summary-title">等待核验</p>
+            <p id="result-message" class="hint">选择材料后开始核验。</p>
+          </div>
+          <ol id="checks" class="check-list" hidden></ol>
+          <p id="block-time" class="block-time" hidden>
+            登记区块时间 <time id="block-timestamp"></time>
+          </p>
+        </section>
+      </main>
+    </div>
+
+    <template id="check-row">
+      <li class="check-row">
+        <div class="check-heading">
+          <h3></h3>
+          <span class="check-status"></span>
+        </div>
+        <p class="hint"></p>
+      </li>
+    </template>
+    <script type="module" src="./app.mjs"></script>
+  </body>
+</html>
