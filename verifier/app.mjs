@@ -23,6 +23,13 @@ const SUMMARY = {
   unavailable: ["核验未完成", "请查看下方无法核验的项目。"]
 };
 
+const UTC_TIME_FORMATTER = new Intl.DateTimeFormat("zh-CN", {
+  dateStyle: "medium",
+  timeStyle: "medium",
+  timeZone: "UTC",
+  hourCycle: "h23"
+});
+
 const form = document.getElementById("verification-form");
 const fields = document.getElementById("verification-fields");
 const verify = document.getElementById("verify");
@@ -109,12 +116,7 @@ function renderResult(result) {
     const date = new Date(timestamp * 1000);
     if (Number.isFinite(date.getTime())) {
       blockTimestamp.dateTime = date.toISOString();
-      blockTimestamp.textContent = new Intl.DateTimeFormat("zh-CN", {
-        dateStyle: "medium",
-        timeStyle: "medium",
-        timeZone: "UTC",
-        hourCycle: "h23"
-      }).format(date) + " UTC";
+      blockTimestamp.textContent = UTC_TIME_FORMATTER.format(date) + " UTC";
       blockTime.hidden = false;
     }
   }

@@ -1,5 +1,11 @@
 import { Interface, ZeroAddress, ZeroHash, isHexString, toQuantity } from 'ethers';
-import { metadataHash, pdfHash, proofRoot, verifyVersion } from './handover.mjs';
+import {
+  finalizeVersionProof,
+  metadataHash,
+  pdfHashAsync,
+  proofRoot,
+  verifyDeliverySignature,
+} from './handover.mjs';
 
 const registry = new Interface([
   'event BatchAnchored(uint256 indexed batchId, bytes32 indexed root, uint32 count, address indexed anchor)',
@@ -43,9 +49,9 @@ function checkLocalSignatures(credential, trust, checks) {
   }
   checks.metadata = result('verified', '标题和修订说明与签名摘要一致。');
 
-  let proof;
+  let deliveryState;
   try {
-    proof = verifyVersion(domain, delivery, credential.senderSignature);
+    deliveryState = verifyDeliverySignature(domain, delivery, credential.senderSignature);
   } catch {
     checks.delivery = result('mismatch', '交付签名与指定版本或交付钱包不一致。');
     return null;
@@ -58,16 +64,18 @@ function checkLocalSignatures(credential, trust, checks) {
       return null;
     }
     checks.receipt = result('not_applicable', 'v1 只登记交付声明。');
-  } else {
-    try {
-      requireMatch(isHexString(credential.receiverSignature, 65), '缺少签收签名。');
-      proof = verifyVersion(domain, delivery, credential.senderSignature, credential.receiverSignature);
-    } catch {
-      checks.receipt = result('mismatch', '缺少有效签收签名，或签名与接收钱包不一致。');
-      return null;
-    }
-    checks.receipt = result('verified', '接收钱包签收了这一版本。');
+    return finalizeVersionProof(deliveryState, delivery, null);
   }
+
+  let proof;
+  try {
+    requireMatch(isHexString(credential.receiverSignature, 65), '缺少签收签名。');
+    proof = finalizeVersionProof(deliveryState, delivery, credential.receiverSignature);
+  } catch {
+    checks.receipt = result('mismatch', '缺少有效签收签名，或签名与接收钱包不一致。');
+    return null;
+  }
+  checks.receipt = result('verified', '接收钱包签收了这一版本。');
   return proof;
 }
 
@@ -91,6 +99,37 @@ function httpRPC(value) {
     const payload = await response.json();
     if (payload.error || !Object.hasOwn(payload, 'result')) throw new Error('RPC 未提供可核验的数据。');
     return payload.result;
+  };
+}
+
+function canonicalParamKey(value) {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalParamKey).join(',')}]`;
+  }
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalParamKey(value[k])}`).join(',')}}`;
+}
+
+// 单次核验内的并发去重 RPC 缓存：仅缓存进行中与成功结果，失败结果立即移除，不跨分支污染错误分类。
+function createCachedRPC(baseRpc) {
+  const cache = new Map();
+  return (method, params = []) => {
+    const key = `${method}:${canonicalParamKey(params)}`;
+    const existing = cache.get(key);
+    if (existing) return existing;
+    const promise = Promise.resolve()
+      .then(() => baseRpc(method, params))
+      .catch((error) => {
+        if (cache.get(key) === promise) {
+          cache.delete(key);
+        }
+        throw error;
+      });
+    cache.set(key, promise);
+    return promise;
   };
 }
 
@@ -118,7 +157,20 @@ async function readAnchor(credential, trust, rpc) {
   requireMatch(hash(txHash) && hash(blockHash) && hash(root) && address(anchor) && uint(batchId) && uint(blockNumber) &&
     BigInt(blockNumber) >= BigInt(trust.deploymentBlock) && Number.isSafeInteger(logIndex) && logIndex >= 0 &&
     Number.isSafeInteger(blockTimestamp) && blockTimestamp > 0, '凭证的链上定位字段无效。');
-  const receipt = await rpc('eth_getTransactionReceipt', [txHash]);
+
+  // 并行发出回执查询、合约历史状态查询与区块头确认（压缩为 1 轮 RPC），
+  // 但使用 Promise.allSettled 按原顺序优先校验回执与日志，避免被篡改的 blockHash 触发 eth_call 报错后被误降级为 unavailable。
+  const [receiptRes, stateRes, blockRes, deploymentBlockRes] = await Promise.allSettled([
+    rpc('eth_getTransactionReceipt', [txHash]),
+    rpc('eth_call', [
+      { to: trust.address, data: registry.encodeFunctionData('getBatch', [batchId]) }, { blockHash, requireCanonical: true },
+    ]),
+    rpc('eth_getBlockByNumber', [toQuantity(blockNumber), false]),
+    rpc('eth_getBlockByNumber', [toQuantity(trust.deploymentBlock), false]),
+  ]);
+
+  if (receiptRes.status === 'rejected') throw receiptRes.reason;
+  const receipt = receiptRes.value;
   if (!receipt) throw new Error('交易暂无回执，可能仍待确认。');
   requireMatch(BigInt(receipt.status) === 1n && same(receipt.transactionHash, txHash) &&
     same(receipt.blockHash, blockHash) && BigInt(receipt.blockNumber).toString() === blockNumber, '凭证与成功的链上交易回执不一致。');
@@ -131,15 +183,13 @@ async function readAnchor(credential, trust, rpc) {
   }
   requireMatch(event?.name === 'BatchAnchored' && event.args.batchId === BigInt(batchId) && same(event.args.root, root) &&
     event.args.count === BigInt(count) && same(event.args.anchor, anchor), '交易日志与预期的批次登记不一致。');
-  const state = await rpc('eth_call', [
-    { to: trust.address, data: registry.encodeFunctionData('getBatch', [batchId]) }, { blockHash, requireCanonical: true },
-  ]);
-  const batch = registry.decodeFunctionResult('getBatch', state);
+  if (stateRes.status === 'rejected') throw stateRes.reason;
+  const batch = registry.decodeFunctionResult('getBatch', stateRes.value);
   requireMatch(same(batch.root, root) && batch.count === BigInt(count) && same(batch.anchor, anchor), '合约批次数据与凭证不一致。');
-  const [block, deploymentBlock] = await Promise.all([
-    rpc('eth_getBlockByNumber', [toQuantity(blockNumber), false]),
-    rpc('eth_getBlockByNumber', [toQuantity(trust.deploymentBlock), false]),
-  ]);
+  if (blockRes.status === 'rejected') throw blockRes.reason;
+  if (deploymentBlockRes.status === 'rejected') throw deploymentBlockRes.reason;
+  const block = blockRes.value;
+  const deploymentBlock = deploymentBlockRes.value;
   if (!same(deploymentBlock?.hash, trust.deploymentBlockHash) || !same(block?.hash, blockHash)) {
     throw new Error('RPC 无法确认部署区块和登记区块仍在当前链上。');
   }
@@ -163,7 +213,8 @@ export async function verifyHandover({ pdf, credential, trust, rpcUrl, parentCre
     return report();
   }
   if (pdf instanceof Uint8Array) {
-    checks.file = same(pdfHash(pdf), credential.delivery?.pdfSha256)
+    const computedHash = await pdfHashAsync(pdf);
+    checks.file = same(computedHash, credential.delivery?.pdfSha256)
       ? result('verified', 'PDF 字节与登记版本摘要一致。') : result('mismatch', 'PDF SHA-256 与凭证不一致。');
   }
 
@@ -200,9 +251,14 @@ export async function verifyHandover({ pdf, credential, trust, rpcUrl, parentCre
   let timestamp;
   try {
     checkInclusion(credential, version);
-    const read = rpc || httpRPC(rpcUrl);
-    await readChain(trust, read);
-    timestamp = await readAnchor(credential, trust, read);
+    const read = createCachedRPC(rpc || httpRPC(rpcUrl));
+    const [chainOutcome, anchorOutcome] = await Promise.allSettled([
+      readChain(trust, read),
+      readAnchor(credential, trust, read),
+    ]);
+    if (chainOutcome.status === 'rejected') throw chainOutcome.reason;
+    if (anchorOutcome.status === 'rejected') throw anchorOutcome.reason;
+    timestamp = anchorOutcome.value;
     checks.anchor = result('verified', '证明与受信合约中的批次、交易及登记区块一致。');
     if (candidateParent) {
       try {

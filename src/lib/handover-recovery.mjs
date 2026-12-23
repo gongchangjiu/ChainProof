@@ -19,8 +19,25 @@ export async function findAnchoredTransaction(contract, target, { anchor, deploy
     throw new Error('链上批次与待确认批次不一致，请核对钱包的交付链 RPC。');
   }
   const filter = contract.filters.BatchAnchored(target.batchId, target.root, null, anchor);
-  const events = await contract.queryFilter(filter, deploymentBlock ?? 0, 'latest');
-  const match = events.find((event) => event.args?.count === BigInt(target.count));
+  const startBlock = Number(deploymentBlock ?? 0);
+  let match = null;
+  const latestBlockNum = await contract.runner?.provider?.getBlockNumber?.().catch?.(() => null)
+    ?? await contract.runner?.getBlockNumber?.().catch?.(() => null);
+  if (Number.isInteger(latestBlockNum) && latestBlockNum >= startBlock) {
+    const windowSize = 2000;
+    for (let to = latestBlockNum; to >= startBlock; to -= windowSize) {
+      const from = Math.max(startBlock, to - windowSize + 1);
+      const events = await contract.queryFilter(filter, from, to);
+      const found = events.find((event) => event.args?.count === BigInt(target.count));
+      if (found) {
+        match = found;
+        break;
+      }
+    }
+  } else {
+    const events = await contract.queryFilter(filter, startBlock, 'latest');
+    match = events.find((event) => event.args?.count === BigInt(target.count));
+  }
   if (!isHexString(match?.transactionHash, 32)) {
     throw new Error('批次已上链，但 RPC 未返回登记事件。可粘贴钱包中的交易哈希进行确认。');
   }
