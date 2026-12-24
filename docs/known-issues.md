@@ -1,6 +1,6 @@
 # ChainProof 已知问题清单（Known Issues）
 
-- **核验基线**：`feature/handover-protocol-v1@c378530`（已合并 `perf/plan-a-optimization@0c3ed59`，核验日期：`2026-12-23`）
+- **核验基线**：`master@fbd8222`（已合并 `feature/handover-protocol-v1` 与 `perf/plan-a-optimization@0c3ed59`，核验日期：`2026-12-24`）
 - **下一可用编号**：`KI-63`
 - **维护规则**：
   - 本文件为现行未修复问题活台账（参照 `D:\Code_Project\AGENTS.md` §6.1 规范）；仅在修复合入 `master`（或对应集成分支）后删除对应条目，不保留已修记录（历史回溯见 Git 与评审快照）。
@@ -26,7 +26,7 @@
 ## 一、Security（安全与合规）
 
 ### [KI-01] `Critical` `[merge]` `[Privacy]` 换绑钱包后旧 JWT 仍可接管新钱包身份且角色缓存清错地址（A01 / B02）
-- **位置**：`backend/internal/handler/server.go:217-235`（`authRequired`）、`backend/internal/handler/users.go:183-227`（`updateUserWallet`）、`backend/internal/handler/handover.go:65-83`（`handoverWallet`、`handoverRoutes`）、`backend/internal/handler/handover.go:248-282`（`handoverReplace`）、`backend/internal/handler/handover.go:306-330`（`handoverFile`）
+- **位置**：`backend/internal/handler/server.go:401-432`（`authRequired`）、`backend/internal/handler/users.go:183-227`（`updateUserWallet`）、`backend/internal/handler/handover.go:72-100`（`handoverWallet`、`handoverRoutes`）、`backend/internal/handler/handover.go:255-289`（`handoverReplace`）、`backend/internal/handler/handover.go:313-337`（`handoverFile`）
 - **问题**：`authRequired` 仅按 `claims.UserID` 查询数据库用户，未校验 `claims.Wallet` 与当前 `user.WalletAddress` 一致，导致管理员换绑钱包后旧 JWT 仍有效并接管新钱包身份（可调用 `/auth/refresh` 续签，并在目标地址为交付方/接收方时访问交接列表、未签草稿替换与已交付 PDF 下载；交付与签收签名本身仍受私钥校验约束）。同时 `users.go:218` 的 GORM `Model(&user).Update("wallet_address", address)` 会原地改写内存字段 `user.WalletAddress`（已核对 `gorm.io/gorm@v1.31.2/callbacks/update.go:163` 的 `field.Set`），导致第 222 行清理的是新地址而非旧地址的角色缓存。受仅管理员可调用及目标地址已存在返回 409 限制（默认演示 `BOOTSTRAP_STUDENT_ADDRESSES` 已预创建 `#2/#3` 参与方），默认演示下不能直接接管已有参与方钱包，但新绑定/未预创建地址场景仍受影响。
 - **建议修法**：在 `authRequired` 校验 `strings.EqualFold(claims.Wallet, user.WalletAddress)` 不匹配返回 401（刷新接口复用同一校验；若要求换回原地址也不能恢复旧会话，引入换绑递增的会话版本）；`updateUserWallet` 在更新前保存 `oldWallet := user.WalletAddress`，更新后分别清理 `oldWallet` 与 `address` 的缓存，并补允许/拒绝与缓存失效回归测试。
 
@@ -36,32 +36,32 @@
 - **建议修法**：将密钥强度校验提升为通用 `cfg.Validate()`，在非 `dev` 环境或启用交接时拒绝默认、占位及短于 32 字节的密钥；在 `jwt.ParseWithClaims` 增加 `jwt.WithExpirationRequired()` 与 `jwt.WithIssuer("chainproof")`，同时兼容或更新现有本地测试配置。
 
 ### [KI-03] `Required` `[merge]` `[Privacy]` 成果任务改绑研究项目漏校验归属且新建任务未写入链上创建者（B05）
-- **位置**：`backend/internal/handler/assignments.go:71-115`（`createAssignment`）、`backend/internal/handler/assignments.go:183-248`（`updateAssignment`、`canManageAssignment`）、`backend/internal/handler/courses.go:158-168`（`deleteCourse`）
+- **位置**：`backend/internal/handler/assignments.go:43-135`（`createAssignment`）、`backend/internal/handler/assignments.go:169-262`（`updateAssignment`、`canManageAssignment`）、`backend/internal/handler/courses.go:158-168`（`deleteCourse`）
 - **问题**：`updateAssignment` 改绑 `courseId` 时只检查研究项目是否存在，漏调 `canManageCourse`，教师可将任务挂到他人研究项目下并阻碍对方删除该项目；`createAssignment` 查询到链上任务后未核对或写入 `Creator`，而 `canManageAssignment` 在 `Creator` 与 `CourseID` 同时为空时末尾默认 `return true`，在索引器补齐创建者之前允许其他教师修改任务链下信息（不直接改变链上截止时间）。
 - **建议修法**：`updateAssignment` 改绑目标项目时补上 `s.canManageCourse(c, course)` 检查；`createAssignment` 核对链上 `item.Creator` 并写入数据库，明确无归属历史记录的管理策略并补跨负责人拒绝测试。
 
 ### [KI-04] `Required` `[merge]` `[Privacy]` 查重报告详情仅校验文件 A 归属，研究者可读取含他人文件关联的报告（B06）
-- **位置**：`backend/internal/handler/similarity.go:34-37`（`compareSimilarity`）、`backend/internal/handler/similarity.go:116-125`（`getSimilarityReport`）、`backend/internal/model/models.go:92-104`（`SimilarityReport`）
+- **位置**：`backend/internal/handler/similarity.go:34-37`（`compareSimilarity`）、`backend/internal/handler/similarity.go:125-149`（`getSimilarityReport`）、`backend/internal/model/models.go:92-104`（`SimilarityReport`）
 - **问题**：`compareSimilarity` 要求非教师用户同时拥有文件 A 与文件 B，但 `getSimilarityReport` 只校验 `fileA.OwnerID == user.ID`。若教师比对过跨用户文件，文件 A 所属研究者可遍历递增报告 ID 读取包含对方文件 ID、提交 ID 与相似度分数的报告（不含对方正文）。
 - **建议修法**：按现有双文件访问规则，在 `getSimilarityReport` 中同时校验 `fileA.OwnerID == user.ID && fileB.OwnerID == user.ID`；若后续要求仅报告创建者可见，则需新增并持久化报告创建者字段。
 
 ### [KI-06] `Required` `[merge]` `[Privacy]` 多个接口采用黑名单角色隔离且教师可修改其他教师资料（B14）
-- **位置**：`backend/internal/handler/submissions.go:135`、`backend/internal/handler/files.go:173`、`backend/internal/handler/appeals.go:142`、`backend/internal/handler/assignments.go:259`、`backend/internal/handler/similarity.go:34`、`backend/internal/handler/similarity.go:117`、`backend/internal/handler/stats.go:78`、`backend/internal/handler/auth.go:285`、`backend/internal/handler/users.go:97-100`（`upsertStudentProfile`）
+- **位置**：`backend/internal/handler/submissions.go:135`、`backend/internal/handler/files.go:268`、`backend/internal/handler/appeals.go:142`、`backend/internal/handler/assignments.go:273`、`backend/internal/handler/similarity.go:34`、`backend/internal/handler/similarity.go:139`、`backend/internal/handler/stats.go:93`、`backend/internal/handler/auth.go:335`、`backend/internal/handler/users.go:97-100`（`upsertStudentProfile`）
 - **问题**：共有 8 处权限判断采用 `user.Role == "student"` 黑名单（Fail-Open），而非白名单放行 `teacher`/`admin`；虽然当前模型默认 `student` 且改角色接口只接收三种枚举值，未见正常入口生成空角色，但异常存量数据或未来扩展角色时将默认获得全局视野。另 `upsertStudentProfile` 仅拦截目标为 `admin`，教师可覆写其他教师的姓名、学号与备注。
 - **建议修法**：抽取统一 `isStaff(user)` 白名单辅助函数替换上述 8 处黑名单；`upsertStudentProfile` 明确非管理员仅允许修改 `user.Role == "student"` 的记录并补越权拒绝测试。
 
 ### [KI-07] `Required` `[merge]` `[Privacy]` 链 RPC 错误原文直接回传响应，可能泄露节点地址与认证参数（B16a）
-- **位置**：`backend/internal/handler/verify.go:51`、`backend/internal/handler/batches.go:187`、`backend/internal/handler/batches.go:199`、`backend/internal/handler/batches.go:340`、`backend/internal/handler/batches.go:449`、`backend/internal/handler/assignments.go:87`、`backend/internal/handler/submissions.go:58`、`backend/internal/handler/submissions.go:259`、`backend/internal/handler/appeals.go:60`、`backend/internal/handler/stats.go:37`
-- **问题**：共有 9 处链 RPC 调用失败路径（含未认证接口 `verify.go:51` 与 `batches.go:449`）将底层 `err.Error()` 直接返回客户端。若 `CHAIN_RPC_URL` 携带节点 API Key 或内部域名/端口，错误原文可能把敏感信息暴露给调用方（`batches.go:199` 透传第 340 行包装错误；是否实际泄露取决于节点错误文本）。
+- **位置**：`backend/internal/handler/verify.go:77`、`backend/internal/handler/batches.go:244`、`backend/internal/handler/batches.go:256`、`backend/internal/handler/batches.go:372`、`backend/internal/handler/batches.go:534`、`backend/internal/handler/assignments.go:89`、`backend/internal/handler/assignments.go:99`、`backend/internal/handler/submissions.go:58`、`backend/internal/handler/submissions.go:259`、`backend/internal/handler/appeals.go:60`、`backend/internal/handler/stats.go:47`
+- **问题**：共有 10 处链 RPC 调用失败路径（含未认证接口 `verify.go:77` 与 `batches.go:534`）将底层 `err.Error()` 直接返回客户端。若 `CHAIN_RPC_URL` 携带节点 API Key 或内部域名/端口，错误原文可能把敏感信息暴露给调用方（`batches.go:256` 透传第 372 行包装错误；是否实际泄露取决于节点错误文本）。
 - **建议修法**：底层 RPC 错误仅写入经脱敏的服务端日志，对外统一返回固定错误码与安全提示文案。
 
 ### [KI-08] `Required` `[merge]` 交接业务操作缺少服务端审计日志（A11）
-- **位置**：`backend/internal/handler/handover.go:84-93`（`handoverRoutes`）
+- **位置**：`backend/internal/handler/handover.go:91-99`（`handoverRoutes`）
 - **问题**：`/api/v1/handover` 下的 9 个路由均未调用 `s.audit(...)`，登录日志不等同于交接业务操作留痕，与 `docs/12-需求与功能追溯矩阵.md` R18 要求不符（R18 未要求逐次记录只读列表请求）。
 - **建议修法**：为上传、替换草稿、交付/签收签署、批次准备/确认、PDF 下载与凭证导出补齐 `s.audit(...)`，仅记录最小对象标识与结果状态，避免记录原文、令牌或敏感细节。
 
 ### [KI-09] `Required` `[release]` 仅含分隔符的 `CORS_ORIGINS` 会退化为空允许列表并反射任意 `Origin`（B16b）
-- **位置**：`backend/internal/handler/server.go:182-195`（`corsMiddleware`）、`backend/internal/config/config.go:63`、`backend/internal/config/config.go:163-176`（`splitCSV`）
+- **位置**：`backend/internal/handler/server.go:374-399`（`corsMiddleware`）、`backend/internal/config/config.go:63`、`backend/internal/config/config.go:163-176`（`splitCSV`）
 - **问题**：普通空字符串配置会回退为默认来源 `http://127.0.0.1:5173`，但若配置为 `CORS_ORIGINS=","` 等仅含分隔符的值，`splitCSV` 返回空切片，`corsMiddleware` 命中 `len(allowed) == 0` 条件时会反射任意请求 `Origin`。
 - **建议修法**：移除 `len(allowed) == 0` 的全放行分支，默认 Fail-Closed；仅在显式配置白名单来源时回写 `Access-Control-Allow-Origin` 并补配置单测。
 
@@ -71,7 +71,7 @@
 - **建议修法**：减少本地持久化留存，切号或断开钱包时立即清空内存名单，并在渲染侧限制仅对当前已校验负责人展示（仅修改缓存键名不能消除同浏览器磁盘残留）。
 
 ### [KI-11] `Optional` `[neither]` `[Privacy]` 文本查重接口未接入频控且允许直接比对大文本文件（B04）
-- **位置**：`backend/internal/handler/server.go:124`、`backend/internal/handler/similarity.go:38-54`（`compareSimilarity`）
+- **位置**：`backend/internal/handler/server.go:220`、`backend/internal/handler/similarity.go:38-75`（`compareSimilarity`）
 - **问题**：`POST /api/v1/similarity/compare` 未配置 `rateLimit`，且允许任意已登录研究者直接读取上传上限内（默认 50 MB）的两份文本文件执行比对，容易被重复触发高内存与 CPU 消耗。
 - **建议修法**：为 `/similarity/compare` 增加限流与并发控制，并在读取前限制单文件参与服务端查重的大小上限（如 2 MB）。
 
@@ -80,24 +80,24 @@
 ## 二、Correctness（正确性与测试验证）
 
 ### [KI-12] `Required` `[merge]` `HandoverBatch` 复用本地自增主键作链上 `batchId`，同合约换新库后交接域卡死（A02 / B09）
-- **位置**：`backend/internal/model/handover.go:20-28`（`HandoverBatch`）、`backend/internal/handler/handover.go:127-129`（`handoverBatchView`）、`backend/internal/handler/handover.go:439-451`（`handoverPrepare`）、`backend/internal/handler/handover.go:473-485`（`handoverConfirm`）、`src/pages/Handover.jsx:387-404`（`anchorBatch`）、`src/lib/handover-recovery.mjs:7-28`（`findAnchoredTransaction`）
+- **位置**：`backend/internal/model/handover.go:20-28`（`HandoverBatch`）、`backend/internal/handler/handover.go:134-136`（`handoverBatchView`）、`backend/internal/handler/handover.go:421-458`（`handoverPrepare`）、`backend/internal/handler/handover.go:461-512`（`handoverConfirm`）、`src/pages/Handover.jsx:390-427`（`anchorBatch`）、`src/lib/handover-recovery.mjs:7-44`（`findAnchoredTransaction`）
 - **问题**：后端直接把 SQLite 自增主键 `ID` 作为不可变的链上 `batchId`（并非数据库锁死，而是持久化编号冲突）。在同一持久化合约上更换或重建本地 SQLite 库（或另一实例连同一合约）且新内容与原批次不同时，新库再次分配 `batchId = 1`，官方界面在 `findAnchoredTransaction` 校验同号异根后会在发交易前拒绝继续，直接调合约则会因 `BatchAlreadyExists(1)` 回滚，且 `Scope` 唯一索引导致重复准备仍返回 `1`。
 - **建议修法**：在 `HandoverBatch` 持久化独立 `ChainBatchID uint64`（如随机 63-bit 正整数并校验链上未占用）；先尝试恢复同根已登记交易，确认编号被异根批次占用时才允许换号，迁移保留已确认历史编号并覆盖并发分配与重试测试。
 
 ### [KI-14] `Required` `[merge]` `start-handover-demo.js` 未隔离受管环境变量且健康检查不校验交接启用状态（A05 / A09 / B10）
-- **位置**：`scripts/start-handover-demo.js:222`（`checkBackendHealth`）、`scripts/start-handover-demo.js:576-595`（`runDemo`）、`backend/internal/config/dotenv.go:36-39`（`LoadDotEnv`）、`backend/internal/handler/handover.go:34-49`（`newHandoverAPI`）、`backend/internal/handler/health.go:10-43`（`health`）
+- **位置**：`scripts/start-handover-demo.js:224-251`（`checkBackendHealth`）、`scripts/start-handover-demo.js:686-700`（`runDemo`）、`backend/internal/config/dotenv.go:36-39`（`LoadDotEnv`）、`backend/internal/handler/handover.go:35-60`（`newHandoverAPI`）、`backend/internal/handler/health.go:10-48`（`health`）
 - **问题**：`backendEnv` 直接展开外部 `...env`，除 `CONTRACT_ADDRESS` 与 `JWT_SECRET` 外，`HANDOVER_SENDER_ADDRESS`、`HANDOVER_RECEIVER_ADDRESS` 与 `DATABASE_URL` 也未隔离或覆写；因 `dotenv.go:36` 使用 `os.LookupEnv`，终端遗留空串或旧值会压过 `backend/.env`，导致后端崩溃、索引错合约或静默禁用交接模块。而 `/health` 仅检查数据库与旧链最新块，不汇报交接启用状态，总控仍会宣告就绪。
 - **建议修法**：统一 Prepare 与演示后端的受管配置来源，在 `backendEnv` 中显式清理或覆写受管键；为 `/health` 增加交接模块状态字段，演示总控核对交接已启用且目标部署匹配后再报告就绪，同时保留单方模式独立启动能力。
 
 ### [KI-16] `Required` `[merge]` 后端 `authLogin` 仅按最新 nonce 匹配，未精确绑定请求回传 nonce（B08）
-- **位置**：`backend/internal/handler/auth.go:83-108`（`authLogin`）、`backend/internal/handler/server.go:158`
+- **位置**：`backend/internal/handler/auth.go:72-112`（`authLogin`）、`backend/internal/handler/server.go:171`
 - **问题**：前端 `App.jsx` 切号清令牌与 `api.js` 单飞锁及 `authGeneration` 代际守卫已补齐，但后端 `authLogin` 仍只选取 `Order("created_at DESC")` 的最新未消费 nonce，未接收并精确匹配前端签名对应的 `nonce`；另 `/auth/nonce` 限流为 30 次/分钟，单 IP 持续对目标地址请求仍可能不断顶掉对方最新 nonce 干扰登录。
 - **建议修法**：在 `loginRequest` 中接收并精确匹配对应 `nonce`（兼容旧客户端缺失该字段时回退最新未消费 nonce），避免并发或外部请求顶掉已签名的 nonce。
 
-### [KI-17] `Required` `[merge]` 旧版链事件回退读取未检查 `Removed` 日志且旧链客户端建连不核对 `chainId`（B11）
-- **位置**：`backend/internal/chain/events.go`（`SubmittedEvents`/`AssignmentEvents` 等分事件方法）、`backend/internal/chain/client.go:84-105`（`NewClient`）
-- **问题**：`Indexer.sync()` 已改为合并分片扫描、单事务落库并在 `decodeMergedLogs` 中跳过 `log.Removed`；但 `events.go` 中面向旧版回退路径的分事件方法仍未过滤 `log.Removed`，且旧链 `chain.NewClient` 启动建连时仍未像交接端 `handover/anchor.go` 那样主动核对 `eth.ChainID(ctx)`。
-- **建议修法**：在 `events.go` 其余分事件读取路径统一跳过 `log.Removed == true`；`NewClient` 建连时校验 `eth.ChainID(ctx)` 与部署清单一致。
+### [KI-17] `Required` `[merge]` 旧链客户端启动建连未主动核对 `chainId`（B11）
+- **位置**：`backend/internal/chain/client.go:84-105`（`NewClient`）
+- **问题**：`Indexer.sync()` 合并分片扫描与 `events.go` 中 5 个旧分事件读取方法均已过滤 `log.Removed`，但旧链 `chain.NewClient` 启动建连时仍未像交接端 `handover/anchor.go` 那样主动核对 `eth.ChainID(ctx)` 与部署清单是否一致。
+- **建议修法**：`NewClient` 建连时校验 `eth.ChainID(ctx)` 与配置/部署清单一致，不一致时明确报错退出。
 
 ### [KI-18] `Required` `[merge]` `prepareBatch` 按 `ContentLength` 判体，未知长度请求跳过过滤条件（B12）
 - **位置**：`backend/internal/handler/batches.go:44-50`（`prepareBatch`）
@@ -105,19 +105,19 @@
 - **建议修法**：移除 `ContentLength > 0` 判断，始终调用 `ShouldBindJSON`，仅在 `errors.Is(err, io.EOF)` 时视为空请求体，无效 JSON 返回 400。
 
 ### [KI-19] `Required` `[merge]` 申诉裁决与索引器整行保存缺少条件更新或事务原子性（B13a）
-- **位置**：`backend/internal/handler/appeals.go:211-246`（`resolveAppeal`）、`backend/internal/chain/indexer.go:258-291`（`saveAssignment`）、`backend/internal/chain/indexer.go:358-382`（`saveSubmission`）
+- **位置**：`backend/internal/handler/appeals.go:192-258`（`resolveAppeal`）、`backend/internal/chain/indexer.go:515-547`（`saveAssignment`）、`backend/internal/chain/indexer.go:605-646`（`saveSubmission`）
 - **问题**：`resolveAppeal` 先查 `status == "pending"` 再独立 `Save` 并另写通知，单连接池不自动保证多语句原子性，并发裁决存在覆盖写入与重复通知窗口；索引器 `saveAssignment` 与 `saveSubmission` 先读整行再 `Save`，并发期间可能覆盖 API 刚写入的 `FileID`、`Description`、`CourseID` 等链下字段。
 - **建议修法**：`resolveAppeal` 改为单事务内 `WHERE id = ? AND status = 'pending'` 条件更新并在 `RowsAffected == 1` 时创建通知；索引器改用 `Updates` 仅写链上来源字段。
 
 ### [KI-20] `Required` `[merge]` `resetIndex` 清表导致旧业务引用悬空，且部分恢复后再次重置覆盖未恢复任务备份（B13b）
-- **位置**：`backend/internal/chain/indexer.go:406-469`（`resetIndex`、`backupAssignmentMetadata`）
+- **位置**：`backend/internal/chain/indexer.go:679-761`（`resetIndex`、`backupAssignmentMetadata`）
 - **问题**：SQLite 主键由 GORM 声明为 `integer PRIMARY KEY AUTOINCREMENT`，清表重建后新提交记录主键递增（如 `1` 变 `2`），原有 `appeals` 与 `similarity_reports` 的本地外键变成悬空引用。另 `backupAssignmentMetadata` 只要当前存在任一有元数据的任务行，就会用当前集合直接覆盖 `assignmentMetadataBackupKey`，导致部分恢复任务后再次重置时丢失其余尚未恢复的任务描述。
 - **建议修法**：保留历史申诉/查重来源或显式标记失效（避免直接清空历史业务数据）；`backupAssignmentMetadata` 改为与既有未恢复备份合并后再持久化。
 
-### [KI-21] `Required` `[merge]` `confirmBatch` 先调链再本地验根且三表写入未合事务，`txHash` 仅在校验内去空格（B13c）
-- **位置**：`backend/internal/handler/batches.go:173-309`（`confirmBatch`）、`backend/internal/handler/submissions.go:38`、`backend/internal/handler/submissions.go:102`、`backend/internal/handler/submissions.go:431-442`（`isTxHash`）
-- **问题**：`confirmBatch` 先发链上交易核验与逐条 `SubmissionByID` RPC，最后才本地重建 Merkle 根并比对 `request.Root`；且 `batches`、`batch_manifests`、`batch_manifest_entries` 分三次独立写入（仅条目表内部有事务）。另 `isTxHash` 在函数内对副本执行 `TrimSpace`，带前导空格的哈希可通过校验但随后传给 `common.HexToHash` 会得到零值。
-- **建议修法**：入口处规范化并回写 `request.TxHash = strings.TrimSpace(request.TxHash)`；`confirmBatch` 先执行本地字段与根核验，再查链并在单个事务内写入三张表。
+### [KI-21] `Optional` `[neither]` `isTxHash` 仅在校验副本内去空格，未规范化回写 `txHash`（B13c）
+- **位置**：`backend/internal/handler/batches.go:191`（`confirmBatch`）、`backend/internal/handler/submissions.go:38`、`backend/internal/handler/submissions.go:102`、`backend/internal/handler/submissions.go:454-465`（`isTxHash`）
+- **问题**：`confirmBatch` 已改为先本地校验并重建 Merkle 根（`batches.go:204-236`）且三表写入已合并单事务（`batches.go:281-326`）；但 `isTxHash` 仅在函数内对副本执行 `TrimSpace`，带前导或尾随空格的哈希可通过校验，随后直接传给 `common.HexToHash` 会得到零值。
+- **建议修法**：在 `confirmBatch` 与 `confirmSubmission` 入口规范化并回写 `request.TxHash = strings.TrimSpace(request.TxHash)`，补带空白字符的边界单测。
 
 ### [KI-22] `Required` `[release]` `prepare-handover-demo.js` 未提前校验现有无效 `JWT_SECRET`（A04 / B10）
 - **位置**：`scripts/prepare-handover-demo.js:86-90`（`demoEnvSettings`）、`scripts/prepare-handover-demo.js:144-149`、`backend/.env.example:9-10`、`backend/internal/config/config.go:86-95`
@@ -130,17 +130,17 @@
 - **建议修法**：如承诺合约方法校验具体叶子包含性，按约定树形增加 `proof.length` 与 `batch.count` 的校验（保留单叶 `count == 1` 时 `proof.length == 0`），并补多叶与奇数叶空证明拒绝测试。
 
 ### [KI-25] `Required` `[release]` 成果任务补充说明弹窗缺请求序守卫，快速切换时旧响应可能覆盖新表单（B15a）
-- **位置**：`src/pages/Assignments.jsx:382-450`（`openMetaEditor`、`handleSaveMeta`）
+- **位置**：`src/pages/Assignments.jsx:394-462`（`openMetaEditor`、`handleSaveMeta`）
 - **问题**：`openMetaEditor` 异步读取列表并更新 `metaLocal` 与表单，未校验请求序号或当前打开的目标任务 ID；关闭后快速打开另一任务时，晚返回的旧请求会覆盖目标记录，导致保存写错任务。
 - **建议修法**：引入 `metaRequestRef` 递增序号并在回填前校验序号与目标 ID 一致，关闭弹窗或切号时使在途请求失效。
 
 ### [KI-26] `Required` `[release]` 成果提交页未使用 `estimateChainNow`、重置漏清哈希加载且回执缺账号检查（B15b）
-- **位置**：`src/pages/Submit.jsx:70-116`（`reset`）、`src/pages/Submit.jsx:147-149`、`src/pages/Submit.jsx:181-215`（`handleSubmit`）
+- **位置**：`src/pages/Submit.jsx:106-116`（`reset`）、`src/pages/Submit.jsx:150-151`、`src/pages/Submit.jsx:118-224`（`handleSubmit`）
 - **问题**：计算 EIP-712 `signatureDeadline` 使用最新块时间加 1 小时而未复用 `estimateChainNow`，当下一个打包交易的块时间跨越该截止时间时会回滚；`reset()` 推进了 `hashRequestRef` 却漏调 `setHashing(false)`，切号时可能遗留加载态；`tx.wait()` 后的 `setResult` 未确认当前账号未切换。
 - **建议修法**：改用 `estimateChainNow` 估算链上当前时间，`reset()` 补全 `setHashing(false)`，在异步回执写回前核对账号与组件活跃状态。
 
 ### [KI-27] `Required` `[release]` 多个业务页面切号不重置表单/分页状态且批次清单异步合并未校验链上根（B15c）
-- **位置**：`src/App.jsx:325-423`、`src/pages/Appeals.jsx:35-89`、`src/pages/Files.jsx:22-63`、`src/pages/Files.jsx:82-97`、`src/pages/Batches.jsx:71-122`
+- **位置**：`src/App.jsx:347-447`、`src/pages/Appeals.jsx:35-89`、`src/pages/Files.jsx:22-63`、`src/pages/Files.jsx:74-90`、`src/pages/Batches.jsx:81-135`
 - **问题**：除 `<Handover key={accountKey} />` 外，其余页面切号时不强制重建，残留旧表单、选中项与页码（`Files.jsx` 删除尾页最后一条记录后页码越界显示空页）；`Batches.jsx` 异步拉回服务端清单合并前未校验当前链上 `root`，可能把链重置后的旧清单重新写入本地存储。
 - **建议修法**：给切号敏感页面补充 `key={accountKey}`，`Files.jsx` 删除后校正越界页码，`Batches.jsx` 异步合并前按当前链、账号与批次根过滤。
 
@@ -170,7 +170,7 @@
 - **建议修法**：配合剩余修复补齐最小回归测试，新增 high-s 负例与合约多叶空证明负例，并让 `SubmissionRegistry.test.js` 直接导入生产 `src/lib/merkle.js` 而非自建 `hashPair`。
 
 ### [KI-36] `Optional` `[neither]` `start-handover-demo.js` 端口探测仅查 IPv4 且 Windows 删临时目录缺重试（A09）
-- **位置**：`scripts/start-handover-demo.js:81-122`（`isPortListening`、`assertPortsFree`）、`scripts/start-handover-demo.js`（`cleanup`）
+- **位置**：`scripts/start-handover-demo.js:95-145`（`isPortListening`、`assertPortsFree`）、`scripts/start-handover-demo.js`（`cleanup`）
 - **问题**：`cleanup` 的停机超时定时器已补 `clearTimeout`，但端口预检仍仅探测 `127.0.0.1`（Go 后端监听通配地址）；Windows 删除临时二进制目录仍缺有限重试。
 - **建议修法**：为删除临时目录增加有限重试，并按实际监听地址族完善冲突探测。
 
@@ -180,12 +180,12 @@
 - **建议修法**：补齐信号清理与有界退出等待，`rpc()` 检查 `response.ok`，`test-handover-flow.mjs` 先判空再解构并保留原始失败阶段。
 
 ### [KI-38] `Optional` `[neither]` `SubmissionByID` 不存在时返回 502、非正配置静默生效且导出忽略非法任务参数（B19）
-- **位置**：`contracts/SubmissionRegistry.sol:265-266`、`backend/internal/chain/client.go:215-236`（`SubmissionByID`）、`backend/internal/handler/submissions.go:257-264`、`backend/internal/config/config.go:59-65`、`backend/internal/handler/stats.go:113-117`（`exportReport`）
+- **位置**：`contracts/SubmissionRegistry.sol:265-266`、`backend/internal/chain/client.go:283-304`（`SubmissionByID`）、`backend/internal/handler/submissions.go:257-264`、`backend/internal/config/config.go:59-65`、`backend/internal/handler/stats.go:133-137`（`exportReport`）
 - **问题**：查询不存在记录时合约回滚 `"submission not found"`，调用链将其作为 502 返回而非 404；`config.Load` 接受非正 `MAX_UPLOAD_MB` 与 `JWT_EXPIRY`；`exportReport` 静默忽略非数字 `chainAssignmentId` 并按其余条件继续导出。
 - **建议修法**：`SubmissionByID` 识别 `"submission not found"` 返回 `(nil, nil)`；配置加载校验正数上限/时长；非法 `chainAssignmentId` 直接返回 400。
 
 ### [KI-39] `Optional` `[neither]` 多个页面同步释放下载 `ObjectURL`，存在特定浏览器下载空文件风险（B19）
-- **位置**：`src/pages/Batches.jsx:284`、`src/pages/Files.jsx:74`、`src/pages/Records.jsx:136`、`src/pages/Records.jsx:199`、`src/pages/Stats.jsx:157`
+- **位置**：`src/pages/Batches.jsx:313`、`src/pages/Files.jsx:66`、`src/pages/Records.jsx:146`、`src/pages/Records.jsx:208`、`src/pages/Stats.jsx:159`
 - **问题**：共有 4 个页面、5 处下载逻辑在 `link.click()` 后立即执行 `URL.revokeObjectURL(url)`（而 `src/pages/Handover.jsx:351` 使用延迟 1 秒释放），在部分浏览器中可能提前撤销对象 URL。
 - **建议修法**：抽取统一下载辅助函数并延迟释放对象 URL。
 
@@ -194,10 +194,10 @@
 - **问题**：提示与文档均声明“申诉理由至少 4 个字”，但 `len(reason) < 4` 按 UTF-8 字节判断，两个汉字即可通过校验。
 - **建议修法**：改用 `utf8.RuneCountInString(reason) < 4` 并补中文短输入边界测试。
 
-### [KI-41] `Optional` `[neither]` `Verify.jsx`、`Stats.jsx` 与 `Assignments.jsx` 存在局部加载态或错误展示错位（附注）
-- **位置**：`src/pages/Verify.jsx:67-88`（`handleFile`）、`src/pages/Stats.jsx:78-132`、`src/pages/Assignments.jsx:542-549`、`src/pages/Assignments.jsx:671`
-- **问题**：`Verify.jsx` 过期哈希任务在 `finally` 无条件清除 `hashing`；`Stats.jsx` 成果任务详情与研究者详情共享单一 `detailLoading` 状态；`Assignments.jsx` 批量授权/撤销失败写入 `error`，而该 `error` 仅在创建任务表单区域渲染。
-- **建议修法**：`Verify.jsx` 按 `requestId` 收尾 `hashing`，`Stats.jsx` 拆分两个独立加载标记，`Assignments.jsx` 区分创建任务与批量授权错误状态。
+### [KI-41] `Optional` `[neither]` `Verify.jsx` 与 `Assignments.jsx` 存在局部加载态或错误展示错位（附注）
+- **位置**：`src/pages/Verify.jsx:66-87`（`handleFile`）、`src/pages/Assignments.jsx:555`、`src/pages/Assignments.jsx:682`
+- **问题**：`Stats.jsx` 已拆分 `assignmentLoading`/`studentLoading` 独立加载态，但 `Verify.jsx` 过期哈希任务仍在 `finally` 无条件清除 `hashing`；`Assignments.jsx` 批量授权/撤销失败写入 `error`，而该 `error` 仅在创建任务表单区域渲染。
+- **建议修法**：`Verify.jsx` 按 `requestId` 收尾 `hashing`，`Assignments.jsx` 区分创建任务与批量授权错误状态。
 
 ### [KI-42] `Optional` `[neither]` `seed.js` 逾期任务时间窗口过紧，易受出块耗时波动影响（附注）
 - **位置**：`scripts/seed.js:92-99`、`scripts/seed.js:127-137`
@@ -205,7 +205,7 @@
 - **建议修法**：适当放宽演示窗口或改用 Hardhat 显式推进链时间，确保脚本稳定性。
 
 ### [KI-43] `Optional` `[neither]` 独立核验页 `readRpcUrl` 未提前拒绝含用户信息 URL 且 CLI 空参数语义不明确（A12）
-- **位置**：`verifier/app.mjs:79-90`（`readRpcUrl`）、`src/lib/handover-verifier.mjs:80-84`、`src/lib/handover-verifier.mjs:215-217`、`scripts/verify-handover.mjs:4-16`
+- **位置**：`verifier/app.mjs:79-90`（`readRpcUrl`）、`src/lib/handover-verifier.mjs:88-91`、`src/lib/handover-verifier.mjs:250-255`、`scripts/verify-handover.mjs:4-16`
 - **问题**：含 `username`/`password` 的 RPC URL 在核心验证函数已被拒绝，但 `verifier/app.mjs` 未提前拦截，导致外层显示泛化的不可用文案；CLI 第 5 参数传入空字符串时被静默当作省略处理（v2 缺父证仍判 `unavailable` 不会误通过）。
 - **建议修法**：在 `readRpcUrl` 提前检查并拒绝 `url.username || url.password` 并给出明确提示；CLI 按 `process.argv.length` 明确区分“未传”与“空路径”，并为状态码映射保留未知状态兜底。
 
@@ -237,11 +237,6 @@
 
 ## 四、Architecture（架构与契约）
 
-### [KI-53] `Required` `[release]` `openapi.yaml` 缺失全部交接接口定义且多处既有权限与参数说明漂移（A11 / 附注）
-- **位置**：`backend/internal/handler/openapi.yaml:269-321`、`backend/internal/handler/openapi.yaml:679-695`、`backend/internal/handler/openapi.yaml:1013`、`backend/internal/handler/users.go:157-187`、`backend/internal/handler/submissions.go:138-149`
-- **问题**：`/api/v1/handover` 下的 9 个路由在 OpenAPI 规范中完全缺失；既有规范中 `/users/{id}/role` 与 `/users/{id}/wallet` 描述为“教师/管理员”，实际仅允许 `admin`；`/submissions` 声明了 `student` 查询参数但处理器仅读取 `late`/`duplicate`（未读 `student`）；申诉理由校验差异见 `[KI-40]`。
-- **建议修法**：补齐 9 个交接路由定义，并同步修正上述角色、查询参数与校验说明以对齐实际处理器行为。
-
 ### [KI-54] `Optional` `[neither]` GoLand 后端运行配置硬编码根目录模块名 `ChainProof-handover` 存在可移植性风险（A06 / B10）
 - **位置**：`.run/Handover 3 - Backend.run.xml:3`、`README.md:18`、`README.md:81`
 - **问题**：共享配置写死 `<module name="ChainProof-handover" />`，与 README 约定目录名一致但与当前仓库名 `ChainProof` 不同；一键 `npm run demo:handover` 不依赖该 XML，未实跑 GoLand 前无法断定必败，且单改为另一固定名只会转移问题。
@@ -271,20 +266,20 @@
 - **问题**：`RPC_CHAIN_ID_HEX` 无引用；`Handover.jsx` 重复手写了与 `handover.mjs` 完全相同的 EIP-712 `Delivery`/`Receipt` 类型定义。
 - **建议修法**：删除死常量，从 `src/lib/handover.mjs` 导出并复用类型常量。
 
-### [KI-59] `Nit` `[neither]` `[Lean]` `chain/client.go` 存在重复 ABI 方法查找，且旧 `AssignmentEvents` 路径额外查询未持久化区块时间（B20）
-- **位置**：`backend/internal/chain/client.go`（`call` 及读方法）、`backend/internal/chain/events.go`（`AssignmentEvents`）
-- **问题**：8 个读方法在 `call()` 内部已查 ABI 方法的前提下又前置重复调用 `c.method()`；合并事件扫描路径已改为按需查区块时间，但旧回退方法 `AssignmentEvents` 仍额外发起 `BlockTime` RPC 而 `saveAssignment` 未持久化 `CreatedAt`。注：`AllSubmissions` 与 `Batches` 为 `Reader` 接口方法且被 `backend/internal/chain/integration_test.go:40-52` 调用，不应视作死代码直接删除。
-- **建议修法**：移除冗余前置 `c.method()` 检查；确认无调用方依赖 `Assignment.CreatedAt` 后省去旧 `AssignmentEvents` 路径的多余 `BlockTime` RPC。
+### [KI-59] `Nit` `[neither]` `[Lean]` `chain/client.go` 存在重复 ABI 方法查找（B20）
+- **位置**：`backend/internal/chain/client.go:145-333`（`call` 及 9 个读方法）
+- **问题**：`AssignmentEvents` 已移除冗余 `BlockTime` RPC，但 `client.go` 中 9 个读方法在 `call()` 内部已查 ABI 方法的前提下仍前置重复调用 `c.method()`。注：`AllSubmissions` 与 `Batches` 为 `Reader` 接口方法且被 `backend/internal/chain/integration_test.go:40-52` 调用，不应视作死代码直接删除。
+- **建议修法**：移除 9 个读方法的冗余前置 `c.method()` 检查。
 
-### [KI-60] `Nit` `[neither]` `[Lean]` `submissions.go` 重复实现单条记录查询鉴权且 `files.go` 函数注释错位（B20）
-- **位置**：`backend/internal/handler/submissions.go:176-196`（`getSubmission`）、`backend/internal/handler/submissions.go:318-337`（`loadPermittedSubmission`）、`backend/internal/handler/files.go:167-168`、`backend/internal/handler/files.go:245`
-- **问题**：`getSubmission` 与 `loadPermittedSubmission` 逻辑完全重复；`sanitizeFileName` 的注释误放在 `listFiles` 上方。
-- **建议修法**：让 `getSubmission` 直接复用 `loadPermittedSubmission`，将注释移回 `sanitizeFileName` 上方。
+### [KI-60] `Nit` `[neither]` `[Lean]` `submissions.go` 重复实现单条记录查询鉴权（B20）
+- **位置**：`backend/internal/handler/submissions.go:176-196`（`getSubmission`）、`backend/internal/handler/submissions.go:318-337`（`loadPermittedSubmission`）
+- **问题**：`files.go` 注释错位已修复，但 `getSubmission` 与 `loadPermittedSubmission` 逻辑仍完全重复。
+- **建议修法**：让 `getSubmission` 直接复用 `loadPermittedSubmission`。
 
-### [KI-61] `Nit` `[neither]` `[Lean]` 前端存在未消费导入/属性/死导出及多页重复的任务标题与时间格式化逻辑（B20）
-- **位置**：`src/pages/Files.jsx:3`、`src/App.jsx:342`、`src/components/Layout.jsx:46`、`src/lib/hash.js:27-31`、`src/pages/Dashboard.jsx:5`、`src/pages/Records.jsx:8`、`src/pages/Verify.jsx:8`、`src/pages/Appeals.jsx:13-23`、`src/pages/AuditLogs.jsx:38`、`src/pages/Files.jsx:7-17`、`src/pages/Profile.jsx:19-28`
-- **问题**：`Files.jsx` 未消费 `Badge` 导入，`App.jsx` 传给 `Submit` 的 `submissions` prop 未使用，仓内未见 `NAV_ITEMS` 与 `sha256Text` 的消费方；3 个页面重复定义相同 `assignmentTitle`，多个页面各自手写 `toLocaleString` 时间格式化（日期/分钟/秒精度有别）。
-- **建议修法**：移除确认无外部消费的导入/属性，将 `assignmentTitle` 与统一精度时间格式收口到 `src/lib/format.js`；删除 `NAV_ITEMS`/`sha256Text` 前确认无外部脚本引用。
+### [KI-61] `Nit` `[neither]` `[Lean]` 前端存在未消费导入/属性/死导出及多处时间格式薄包装（B20）
+- **位置**：`src/pages/Files.jsx:3`、`src/App.jsx:368`、`src/components/Layout.jsx:46`、`src/lib/hash.js:27-31`、`src/pages/Appeals.jsx:14-16`、`src/pages/AuditLogs.jsx:38-40`、`src/pages/Files.jsx:7-9`
+- **问题**：各页面手写 `toLocaleString` 已迁至 `formatDateTime`，`Dashboard`/`Verify` 已改为 `assignmentTitleMap`；但 `Files.jsx` 未消费 `Badge` 导入，`App.jsx:368` 传给 `Submit` 的 `submissions` prop 未使用，仓内未见 `NAV_ITEMS` 与 `sha256Text` 的消费方，3 个页面仍保留单行 `formatDateTime` 包装函数。
+- **建议修法**：移除确认无外部消费的导入/属性，直接调用 `formatDateTime`；删除 `NAV_ITEMS`/`sha256Text` 前确认无外部脚本引用。
 
 ### [KI-62] `FYI` `[neither]` `[Lean]` `config.Config.Env` 与 `chain.Deployment.RPCURL` 当前未见后续消费方，调整前需确认兼容性（B20）
 - **位置**：`backend/internal/config/config.go:17`、`backend/internal/chain/deployment.go:12`

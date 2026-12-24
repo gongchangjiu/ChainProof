@@ -1,53 +1,56 @@
 openapi: 3.0.3
 info:
   title: 链证 ChainProof API
-  version: 1.13.0
+  version: 2.0.0
   description: |
-    作业与科研成果可信时间戳存证系统的链下服务 API。
+    面向科研协作的成果留证与版本交接平台链下服务 API（双合约域：`SubmissionRegistry` 单方成果留证 + `PublicationRegistry` 版本交接）。
 
-    - 链上合约是最终事实来源；本服务只负责钱包登录/JWT、链上事件索引、文件、批次清单、报表与审计。
-    - 除 `/health`、`/verify/*`、`/openapi.yaml` 外，接口均需 `Authorization: Bearer <JWT>`。
-    - 统一响应信封为 `{ "code": 0, "message": "ok", "data": ... }`，`code=0` 表示成功。
-    - 例外：`GET /batches/{id}/manifest` 直接返回清单 JSON；`GET /files/{id}` 与 `GET /reports/export` 返回二进制/CSV。
+    - 链上合约是最终事实来源；本服务负责钱包登录/JWT、链上事件索引、原文归档、单方批次清单、报表/审计以及交接草稿、签名与可携凭证服务；独立核验器不依赖本服务。
+    - 除 `/health`（含根路径别名 `GET /health`）、`/openapi.yaml`、`/auth/nonce`、`/auth/login`、`/verify/*`、`/batches/{id}/verify` 外，接口均需 `Authorization: Bearer <JWT>`。
+    - 统一响应信封为 `{ "code": 0, "message": "ok", "requestId": "...", "data": ... }`，`code=0` 表示成功。
+    - 例外：`GET /batches/{id}/manifest` 与 `GET /handover/versions/{id}/credential` 直接返回原始 JSON（无信封）；`GET /files/{id}`、`GET /handover/versions/{id}/file` 与 `GET /reports/export` 返回二进制/PDF/CSV。
   license:
     name: 课程作业演示（非生产许可）
 servers:
   - url: http://127.0.0.1:18080/api/v1
-    description: 本地演示（Go 后端 + Hardhat 31337）
+    description: 本地演示（Go 后端 + Hardhat 31337，默认交接链 RPC 18545）
 tags:
   - name: 系统
     description: 健康检查与文档
   - name: 认证
     description: 钱包 nonce、签名登录、JWT 刷新
   - name: 用户
-    description: 用户资料、角色、钱包绑定、学生名单
+    description: 用户资料、角色、钱包绑定、研究者名单
   - name: 课程
-    description: 课程 CRUD
+    description: 研究项目（兼容路径 courses）CRUD
   - name: 作业
-    description: 作业元数据与提交查询
+    description: 成果任务（兼容路径 assignments）元数据与提交查询
   - name: 文件
     description: 原文归档、下载、删除
   - name: 提交
-    description: 提交确认、查询、Merkle 证明与收据
+    description: 单方留证提交确认、查询、Merkle 证明与收据
   - name: 验证
-    description: 文件/哈希/批次验证
+    description: 单方文件/哈希/批次公开验证
   - name: 批次
-    description: Merkle 批次准备、确认、清单
+    description: 单方 Merkle 批次准备、确认、清单
+  - name: 版本交接
+    description: 共建成果 v1/v2 交付、签收、两叶同批锚定与可携凭证（仅配置的三方钱包可访问）
   - name: 查重
-    description: 文本相似度比较
+    description: 文本相似度比较（人工核查线索）
   - name: 统计与报表
-    description: 概览、作业/学生统计、CSV 导出
+    description: 概览、任务/研究者统计、CSV 导出
   - name: 审计
-    description: 教师/管理员审计日志
+    description: 项目负责人/管理员审计日志
   - name: 申诉与通知
-    description: 学生申诉、教师处理结果与站内通知
+    description: 异议申诉、处理结果与站内通知
 security:
   - bearerAuth: []
 paths:
   /health:
     get:
       tags: [系统]
-      summary: 健康检查
+      summary: 健康检查（同根路径别名 GET /health）
+      description: 公开接口，返回数据库与旧单方链 RPC 状态及当前单方留证合约地址。
       security: []
       responses:
         '200':
@@ -60,6 +63,7 @@ paths:
     get:
       tags: [系统]
       summary: 本 OpenAPI 文档
+      description: '返回嵌入式 OpenAPI 3.0 YAML，支持强 ETag 与 `Cache-Control: public, max-age=300` 条件缓存（304）。'
       security: []
       responses:
         '200':
@@ -68,6 +72,8 @@ paths:
             application/yaml:
               schema:
                 type: string
+        '304':
+          description: 文档未修改（ETag 命中）
   /auth/nonce:
     post:
       tags: [认证]
@@ -122,8 +128,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LoginEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/TooManyRequests'
   /auth/me:
@@ -169,6 +179,7 @@ paths:
     patch:
       tags: [用户]
       summary: 修改自己的资料
+      description: '`student`（研究者）角色禁止自行修改 `name` 或 `studentNo`（传入时返回 `40301`），仅可修改 `email` 与 `department`。'
       requestBody:
         required: true
         content:
@@ -187,8 +198,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /users:
     get:
       tags: [用户]
@@ -269,8 +284,8 @@ paths:
   /users/{id}/role:
     post:
       tags: [用户]
-      summary: 修改后端角色（教师/管理员）
-      description: 教师不能授予或修改 admin。
+      summary: 修改后端角色（仅管理员）
+      description: 仅 `admin` 角色可调用；非管理员返回 `40301`。
       parameters:
         - $ref: '#/components/parameters/ID'
       requestBody:
@@ -294,6 +309,7 @@ paths:
                 properties:
                   code: { type: integer, example: 0 }
                   message: { type: string, example: ok }
+                  requestId: { type: string }
                   data:
                     type: object
                     properties:
@@ -306,7 +322,8 @@ paths:
   /users/{id}/wallet:
     post:
       tags: [用户]
-      summary: 绑定/更换钱包地址（教师/管理员）
+      summary: 绑定/更换钱包地址（仅管理员）
+      description: 仅 `admin` 角色可调用；目标钱包已被占用时返回 `40901`。
       parameters:
         - $ref: '#/components/parameters/ID'
       requestBody:
@@ -329,6 +346,7 @@ paths:
                 properties:
                   code: { type: integer, example: 0 }
                   message: { type: string, example: ok }
+                  requestId: { type: string }
                   data:
                     type: object
                     properties:
@@ -488,8 +506,12 @@ paths:
                 $ref: '#/components/schemas/AssignmentEnvelope'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
+        '502':
+          description: 链上任务核验失败（50201）
   /assignments/{id}:
     get:
       tags: [作业]
@@ -533,6 +555,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AssignmentEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /assignments/{id}/submissions:
@@ -604,7 +630,7 @@ paths:
     get:
       tags: [文件]
       summary: 下载文件
-      description: 返回二进制流；非本人文件且非教师/管理员时 40301。
+      description: '返回二进制流；支持强 ETag（文件 SHA-256）、`Cache-Control: private, no-cache`、`Vary: Authorization` 与 `304 Not Modified`。非本人文件且非教师/管理员时返回 `40301`。'
       parameters:
         - $ref: '#/components/parameters/ID'
       responses:
@@ -615,6 +641,8 @@ paths:
               schema:
                 type: string
                 format: binary
+        '304':
+          description: 文件未修改（If-None-Match 命中 ETag）
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -680,16 +708,21 @@ paths:
     get:
       tags: [提交]
       summary: 提交列表
+      description: 研究者（student）仅返回本人记录；项目负责人/管理员可查看全部。
       parameters:
         - $ref: '#/components/parameters/Page'
         - $ref: '#/components/parameters/PageSize'
         - name: assignmentId
           in: query
           schema: { type: integer }
-        - name: student
+        - name: late
           in: query
-          description: 学生钱包地址
-          schema: { type: string }
+          description: 是否仅筛选逾期提交（true/false）
+          schema: { type: boolean }
+        - name: duplicate
+          in: query
+          description: 是否仅筛选重复哈希提交（true/false）
+          schema: { type: boolean }
         - name: keyword
           in: query
           schema: { type: string }
@@ -722,15 +755,18 @@ paths:
     get:
       tags: [提交]
       summary: 提交的 Merkle 证明
+      description: 仅本人或项目负责人/管理员可查询；若记录尚未纳入任何已保存批次清单，返回 HTTP 404（40401）。
       parameters:
         - $ref: '#/components/parameters/ID'
       responses:
         '200':
-          description: 证明节点（未入批次时字段为空）
+          description: 已入批次时的证明节点与批次根
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProofEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /submissions/{id}/receipt:
@@ -771,10 +807,13 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '502':
+          description: 链上回读记录失败（50201）
   /verify/file:
     post:
       tags: [验证]
       summary: 上传文件并按 SHA-256 验证
+      description: 公开接口，流式计算 SHA-256 不落盘；限流 20 次/分钟/IP。
       security: []
       requestBody:
         required: true
@@ -796,10 +835,13 @@ paths:
                 $ref: '#/components/schemas/VerificationEnvelope'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /verify/hash/{hash}:
     get:
       tags: [验证]
       summary: 按哈希验证
+      description: 公开接口；限流 60 次/分钟/IP。
       security: []
       parameters:
         - name: hash
@@ -816,6 +858,8 @@ paths:
                 $ref: '#/components/schemas/VerificationEnvelope'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
   /batches/prepare:
     post:
       tags: [批次]
@@ -923,6 +967,7 @@ paths:
     post:
       tags: [验证]
       summary: 验证批次 proof
+      description: 公开接口；限流 30 次/分钟/IP。按批次条数校验证明长度并调用链上/离线验证。
       security: []
       parameters:
         - $ref: '#/components/parameters/ID'
@@ -956,8 +1001,301 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '502':
           description: 链上验证失败（50201）
+  /handover:
+    get:
+      tags: [版本交接]
+      summary: 获取交接工作区状态、版本与批次
+      description: 仅配置的交付方（sender）、接收方（receiver）或锚定员（anchor）钱包可访问；未配置交接模块返回 `50301`。非交付方仅可见已签交付的版本。
+      responses:
+        '200':
+          description: 交接域信息、三方地址、ABI、版本列表与批次状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoverWorkspaceEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          description: 科研交接尚未配置（50301）
+  /handover/versions:
+    post:
+      tags: [版本交接]
+      summary: 上传交接 PDF 草稿（v1 或引用 v1 的 v2）
+      description: 仅交付方可调用；限流 20 次/分钟/IP。不传 `workId` 时创建 v1 草稿；传入已签交付 v1 的 `workId` 时创建 v2 草稿并绑定 `parentCommitment`。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, title]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 合法 PDF（以 `%PDF-` 开头且不超过 `MAX_UPLOAD_MB`）
+                title:
+                  type: string
+                  description: 成果标题（规范化后非空，最长 512 字节）
+                changeNote:
+                  type: string
+                  description: 版本说明（可选，最长 4096 字节）
+                workId:
+                  type: string
+                  description: 创建 v2 时必填，对应已签交付 v1 的 `workId`
+      responses:
+        '201':
+          description: 已创建的交接版本草稿
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoverVersionEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: 科研交接尚未配置（50301）
+  /handover/versions/{id}/replace:
+    post:
+      tags: [版本交接]
+      summary: 替换未签署的交接草稿 PDF 与元数据
+      description: 仅交付方可调用；限流 20 次/分钟/IP。仅允许替换尚未签交付、未签收的草稿版本；已签署版本返回 `40901`。
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, title]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                title:
+                  type: string
+                changeNote:
+                  type: string
+      responses:
+        '200':
+          description: 替换后的版本草稿
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoverVersionEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: 科研交接尚未配置（50301）
+  /handover/versions/{id}/file:
+    get:
+      tags: [版本交接]
+      summary: 下载交接版本 PDF 原件
+      description: '直接返回 `application/pdf` 二进制流（无信封，`Cache-Control: no-store`）。仅交付方与接收方可下载，接收方不可下载尚未交付的草稿。'
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: PDF 原件流（`attachment; filename="paper-v{N}.pdf"`）
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          description: 科研交接尚未配置（50301）
+  /handover/versions/{id}/delivery:
+    post:
+      tags: [版本交接]
+      summary: 提交交付方 EIP-712 交付签名
+      description: 仅交付方可调用；校验 65 字节 EIP-712 `Delivery` 签名，冻结 v1 承诺或使 v2 进入待签收态（同签名幂等）。
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signature]
+              properties:
+                signature:
+                  type: string
+                  description: 65 字节十六进制 EIP-712 签名（`0x...`）
+      responses:
+        '200':
+          description: 更新后的交接版本
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoverVersionEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          description: 科研交接尚未配置（50301）
+  /handover/versions/{id}/receipt:
+    post:
+      tags: [版本交接]
+      summary: 提交接收方 EIP-712 签收签名（仅 v2）
+      description: 仅接收方可调用；仅允许对已签交付的 v2 提交 65 字节 EIP-712 `Receipt` 签名，生成 v2 最终承诺与 Merkle 叶子。
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signature]
+              properties:
+                signature:
+                  type: string
+                  description: 65 字节十六进制 EIP-712 签名（`0x...`）
+      responses:
+        '200':
+          description: 更新后的已签收 v2 版本
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoverVersionEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          description: 科研交接尚未配置（50301）
+  /handover/versions/{id}/credential:
+    get:
+      tags: [版本交接]
+      summary: 导出可携交接版本凭证（原始 JSON）
+      description: '直接返回独立核验器可消费的原始 JSON 凭证（无统一信封，`Cache-Control: no-store`）。仅版本已锚定后可导出，否则返回 `40901`。'
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: 独立可核验的交接版本 JSON 凭证（`attachment; filename="chainproof-v{N}.json"`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoverCredential'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          description: 科研交接尚未配置（50301）
+  /handover/batches:
+    post:
+      tags: [版本交接]
+      summary: 准备交接两叶同批 Merkle 根
+      description: 仅锚定员（anchor）可调用；输入同一作品的 v1（已交付）与 v2（已签收）ID，计算固定两叶排序对 Merkle 根并分配批次编号（幂等）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [versionIds]
+              properties:
+                versionIds:
+                  type: array
+                  minItems: 2
+                  maxItems: 2
+                  items: { type: integer, format: int64 }
+      responses:
+        '200':
+          description: 已准备的批次信息（供锚定员调用合约 `anchorBatch`）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoverBatchEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          description: 科研交接尚未配置（50301）
+  /handover/batches/{id}/confirm:
+    post:
+      tags: [版本交接]
+      summary: 确认交接批次链上锚定交易
+      description: 仅锚定员可调用；限流 30 次/分钟/IP。通过 `AnchorConfirmer` 核验链 ID、创世哈希、部署回执、`BatchAnchored` 事件与 `getBatch` 状态一致后落库。
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [txHash]
+              properties:
+                txHash:
+                  type: string
+                  description: 32 字节十六进制交易哈希（`0x...`）
+      responses:
+        '200':
+          description: 已确认锚定的批次
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HandoverBatchEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          description: 科研交接尚未配置或链上锚定交易尚无法确认（50301）
   /similarity/compare:
     post:
       tags: [查重]
@@ -1002,15 +1340,18 @@ paths:
                 properties:
                   code: { type: integer, example: 0 }
                   message: { type: string, example: ok }
+                  requestId: { type: string }
                   data:
                     $ref: '#/components/schemas/SimilarityReport'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /appeals:
     post:
       tags: [申诉与通知]
       summary: 发起申诉
-      description: 只能对自己名下的提交发起申诉；理由至少 4 个字。
+      description: 只能对自己名下的提交发起申诉；理由至少 4 个字（当前后端按 UTF-8 字节长度校验，见 known-issues KI-40）。
       requestBody:
         required: true
         content:
@@ -1152,7 +1493,8 @@ paths:
   /stats/assignments/{id}:
     get:
       tags: [统计与报表]
-      summary: 作业统计
+      summary: 作业统计（教师/管理员）
+      description: 仅项目负责人（teacher）或管理员（admin）可访问。
       parameters:
         - $ref: '#/components/parameters/ID'
       responses:
@@ -1162,6 +1504,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AssignmentStatsEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
   /stats/students/{id}:
@@ -1530,11 +1874,12 @@ components:
       properties:
         code: { type: integer, example: 0 }
         message: { type: string, example: ok }
+        requestId: { type: string }
         data:
           type: object
           properties:
             token: { type: string }
-            expiresIn: { type: integer, example: 86400 }
+            expiresIn: { type: integer, example: 7200, description: 默认 JWT_EXPIRY=2h 对应 7200 秒 }
             user:
               $ref: '#/components/schemas/User'
     CourseEnvelope:
@@ -1947,12 +2292,124 @@ components:
       properties:
         code: { type: integer, example: 0 }
         message: { type: string, example: ok }
+        requestId: { type: string }
         data:
           type: object
           properties:
-            status: { type: string, example: ok }
-            database: { type: string, example: ok }
-            chain: { type: string, example: ok }
+            status: { type: string, enum: [ok, degraded], example: ok }
+            database: { type: string, enum: [ok, error], example: ok }
+            chain: { type: string, enum: [ok, disabled, error], example: ok }
             latestBlock: { type: integer, format: int64 }
             contractAddress: { type: string }
             chainId: { type: integer, format: int64 }
+            time: { type: string, format: date-time }
+    HandoverDomain:
+      type: object
+      properties:
+        name: { type: string, example: ChainProof Handover }
+        version: { type: string, example: '1' }
+        chainId: { type: integer, format: int64, example: 31337 }
+        verifyingContract: { type: string }
+    HandoverDelivery:
+      type: object
+      properties:
+        workId: { type: string }
+        versionNo: { type: string, example: '1' }
+        parentCommitment: { type: string }
+        pdfSha256: { type: string }
+        metadataHash: { type: string }
+        sender: { type: string }
+        receiver: { type: string }
+    HandoverVersionView:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        changeNote: { type: string }
+        delivery:
+          $ref: '#/components/schemas/HandoverDelivery'
+        state: { type: string, enum: [draft, delivered, received] }
+        commitment: { type: string }
+        batchId: { type: string }
+        anchored: { type: boolean }
+    HandoverBatchView:
+      type: object
+      properties:
+        batchId: { type: string }
+        root: { type: string }
+        count: { type: integer, example: 2 }
+        versionIds:
+          type: array
+          items: { type: integer, format: int64 }
+        txHash: { type: string }
+        anchored: { type: boolean }
+    HandoverWorkspaceEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        requestId: { type: string }
+        data:
+          type: object
+          properties:
+            domain:
+              $ref: '#/components/schemas/HandoverDomain'
+            sender: { type: string }
+            receiver: { type: string }
+            anchor: { type: string }
+            genesisHash: { type: string }
+            deploymentBlock: { type: integer, format: int64 }
+            abi:
+              type: array
+              items: { type: object }
+            versions:
+              type: array
+              items:
+                $ref: '#/components/schemas/HandoverVersionView'
+            batch:
+              $ref: '#/components/schemas/HandoverBatchView'
+    HandoverVersionEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        requestId: { type: string }
+        data:
+          $ref: '#/components/schemas/HandoverVersionView'
+    HandoverBatchEnvelope:
+      type: object
+      properties:
+        code: { type: integer, example: 0 }
+        message: { type: string, example: ok }
+        requestId: { type: string }
+        data:
+          $ref: '#/components/schemas/HandoverBatchView'
+    HandoverCredential:
+      type: object
+      description: 独立核验器直接消费的原始 JSON 凭证（无统一信封）
+      properties:
+        schemaVersion: { type: integer, example: 1 }
+        txHash: { type: string }
+        blockNumber: { type: integer, format: int64 }
+        blockHash: { type: string }
+        blockTimestamp: { type: integer, format: int64 }
+        anchor: { type: string }
+        domain:
+          $ref: '#/components/schemas/HandoverDomain'
+        genesisHash: { type: string }
+        delivery:
+          $ref: '#/components/schemas/HandoverDelivery'
+        title: { type: string }
+        changeNote: { type: string }
+        senderSignature: { type: string }
+        receiverSignature:
+          type: string
+          nullable: true
+        versionCommitment: { type: string }
+        leaf: { type: string }
+        batchId: { type: string }
+        root: { type: string }
+        count: { type: integer, example: 2 }
+        proof:
+          type: array
+          items: { type: string }
