@@ -85,9 +85,30 @@ Node.js 24.16.0、npm 11.13.0、Go 1.25.0。两种实现读取同一份 [固定�
 
 - 状态：实现、自动回归、隔离真实全栈冒烟及文档更新通过。基线为第 7 轮工作树（分支 `feature/handover-protocol-v1`）；本轮没有创建新提交、未推送，真实 MetaMask 弹窗与四节点 Besu 人工演示仍不在本轮自动验收范围。
 - 总控：[`scripts/start-handover-demo.js`](../../scripts/start-handover-demo.js) 导出 `runDemo` 及端口、RPC、健康检查、参数解析辅助函数，并提供 CLI。按 Chain → 统一 Prepare → 临时目录 Go 后端 →（可选）独立 Vite 核验页顺序启动；默认 RPC `18545`、HTTP `8080`，`--with-verifier` 时核验页 `5174`。`HANDOVER_DEMO_RPC_PORT`、`HANDOVER_DEMO_HTTP_PORT`、`HANDOVER_DEMO_VERIFIER_PORT` 可改端口；未知参数、非法端口、目标已监听或依赖开始失败时直接报错，不结束既有服务。
-- 就绪与清理：RPC 等待核对 `eth_chainId`（默认 31337）；后端轮询 `/api/v1/health` 并核对 `status`、`database`、`chain` 都为 `ok`；带核验页时再等待其 HTTP 入口。任一依赖失败、运行中后端异常退出或收到中止信号都会回收本次已启动子进程；Windows 使用 `taskkill /T /F`，POSIX 回收对应进程组，并释放临时 Go 构建目录。Go 源码只编译到系统临时目录，不在仓库新增可执行文件。
+- 就绪与清理：RPC 等待核对 `eth_chainId`（默认 31337）；后端轮询 `/api/v1/health`（注：实际总控代码轮询 `/health`，后端同时注册 `/health` 与 `/api/v1/health` 两个等价路由）并核对 `status`、`database`、`chain` 都为 `ok`；带核验页时再等待其 HTTP 入口。任一依赖失败、运行中后端异常退出或收到中止信号都会回收本次已启动子进程；Windows 使用 `taskkill /T /F`，POSIX 回收对应进程组，并释放临时 Go 构建目录。Go 源码只编译到系统临时目录，不在仓库新增可执行文件。
 - 统一准备脚本的配套修正：[`scripts/prepare-handover-demo.js`](../../scripts/prepare-handover-demo.js) 接受/读取总控传入的隔离 RPC、HTTP 端口与部署清单路径，后端 `.env` 写回 `HANDOVER_RPC_URL`、`CHAIN_RPC_URL`、`HANDOVER_DEPLOYMENT_FILE` 与 `HTTP_PORT`；已有数据库地址与 JWT 密钥等非空配置继续保留，缺失时才初始化，避免多环境互相覆盖。登记网络设置仍刷新到本次链。 [`scripts/test-prepare-handover-demo.cjs`](../../scripts/test-prepare-handover-demo.cjs) 新增对应回归，合计 6 项通过。
 - 一键入口：`package.json` 增加 `demo:handover`、`demo:handover:all`、`test:demo-stack`；GoLand 新增共享运行配置 [`.run/Handover 0 - All.run.xml`](../../.run/Handover%200%20-%20All.run.xml)，默认覆盖完整工作台链路，原 Chain、Prepare、Backend、Verifier 四个分步配置保留；独立核验页按选项启动，不是无参数默认常驻进程。
 - 自动回归：新增 [`scripts/handover-demo-stack.test.js`](../../scripts/handover-demo-stack.test.js)，`npm run test:demo-stack` **7/7 通过**，覆盖参数与默认值、端口占用不伤已有服务、RPC 链身份与未就绪/错误响应、health 三字段门禁、真实 Node fixture 下的顺序与透传/中止清理、Prepare 失败清理本地链、后端异常退出传播。`npm run test:prepare-demo` **6/6 通过**。本轮只改启动/测试/文档相关文件，没有修改链上协议、合约逻辑或 Go 业务实现；既有 `npm test` 41 项是前轮基线，不把前轮结果写成今天重跑。
 - 真实隔离冒烟：临时副本 `chainproof-handover-smoke-*` 不复制原 `backend/.env` 与 `backend/data`，`node_modules` 仅联接复用依赖；用随机空闲端口 `13993/13994/13995` 启动真实 Hardhat、统一 Prepare、临时 Go 后端、SQLite、工作台静态托管与独立 Vite 核验页。确认 Prepare 编译部署两个登记合约、生成两套部署清单与前端 `dist/`，后端健康检查通过、两个页面可访问；`AbortSignal` 中止后三个端口均拒绝连接、临时副本删除，未触碰当时已被 GoLand 占用的 18545/8080。CLI 帮助退出 0；目标端口占用下 `npm run demo:handover` 退出 1。临时冒烟脚本随后删除，只保留可重复运行的两个 npm 回归入口。
 - 文档：更新 [README](../../README.md)（一键入口、端口/环境覆盖、数据与清理边界、分步保留、测试结果）、[科研交接手测与答辩演示](科研交接手测与答辩演示.md)（一键与分步操作、鉴权/钱包手测提醒、回归命令）、[测试报告](../05-测试计划与报告.md)（第 12 节：7+6 用例逐项结果、真实隔离冒烟证据与边界；旧章节明确保留历史口径）、[部署使用与演示](../10-部署使用与演示.md)、[开发与部署手册](../06-开发与部署手册.md)（新增第 3.0 节和当前入口提示，旧单方流程保留）。测试文档区分自动回归/真实进程冒烟、人工钱包测试，以及“在现有数据库上启动”和“隔离副本”不同语义，不把一键总控描述成自动复制仓库或清理数据库。Node 24 直接 `node` 启动的回退 npm 命令有 `DEP0190` 提示，不影响本轮通过；GoLand/npm 入口不受影响。
+
+## 第 9 轮｜默认端口避让（18080）与隔离代理代测（2026-12-21）
+
+- 状态：端口迁移回归与隔离代理代测通过；人工验收清单保留需真实 MetaMask 与界面走查的 23 项（含 2 项残留）。基线提交 `61f2273`，相关提交 `1561a62` 与 `cf53994`。
+- 默认端口避让：实测确认 Windows 上 Steam CEF 调试服务占用 `8080` 会导致业务页面返回 404 或 Steam 页面；将工作台后端、准备脚本与前端代理默认端口调整为 `18080`（RPC 维持 `18545`，独立核验页维持 `5174`）。回归 `npm run test:demo-stack`（7/7）、`npm run test:prepare-demo`（6/6）、Go 全包测试、`go vet ./...` 与 `npm run build` 均通过，详录见 [05-测试计划与报告 第 13 节](../05-测试计划与报告.md#13-2026-12-21-默认端口避让与文档验收细化)。
+- 隔离代理代测：在系统临时副本与独立端口（`18645/18180/5299`）上实跑 `npm test`（41 passing）、Go 全量测试（82 run / 81 pass / 1 skip）、`node scripts/test-handover-flow.mjs`、独立核验页真实浏览器 E2E（含停业务后端正例与原件篡改检测，见 [13-P0-06独立验收实测记录](../13-P0-06独立验收实测记录.md)）、18 例 CLI 矩阵、三端口冲突拒绝、同链重复 Prepare 幂等及换链后旧证失败关闭与索引隔离。人工验收指南 [11-验收测试指南](../11-验收测试指南.md) 据此精简为 23 项保留项（含 `TC-P2-01`、`TC-P2-03` 残留），全部脱敏证据归档于 [2026-12-21 代理代测记录](../evidence/2026-12-21-agent-acceptance/README.md)，报告口径见 [05-测试计划与报告 第 14 节](../05-测试计划与报告.md#14-2026-12-21-代理隔离代测与人工范围精简v32)。
+- 已知问题台账：新增全仓活台账 [docs/known-issues.md](../known-issues.md)（`cf53994`），按安全、正确性、性能、架构与可读性分轴登记审查发现与阻塞级别。
+
+## 第 10 轮｜全栈性能优化、合并 `master` 与全仓文档对齐（2026-12-23/24）
+
+- 状态：性能优化分支与功能分支均已合入主仓库 `ChainProof` `master@fbd8222`，自动回归全部通过；真实 MetaMask 弹窗与四节点 Besu 仍按手测文档人工验证。
+- 全栈性能优化（`perf/plan-a-optimization@0c3ed59` → `c378530`）：
+  - 数据库与算法：SQLite WAL 读写分离、URI 编码、复合索引与只读查询（`de8c686`）；流式文本查重与低分配 Merkle 树（`e2407c9`）。
+  - 后端服务与链交互：流式文件上传核验、流式 Gzip、静态资源缓存与原子限流（`1ab57f0`）；链索引器合并分片同步、Handover 长连接与链查询缓存（`92f23c3`）；前端登录缓存、401 合并重试与后端角色对账（`084dbb9`）。
+  - 核验器、前端与脚本：独立核验器 WebCrypto SHA-256、并发去重 RPC 缓存与本地 Merkle 防伪（`c8579be`）；Vite 拆包、路由懒加载与渲染分页（`aae8978`）；`start-handover-demo.js` 在启动本地链与 Prepare 时后台并行编译 Go 后端，`prepare-handover-demo.js` 调整为两套合约都落盘后再构建前端（`0c3ed59`）。
+- 合并、台账核销与文档对齐：合入性能分支后核销多项已知问题（`7fab6bc`），随后将 `feature/handover-protocol-v1` 合入 `master@fbd8222`；本次并随 `openapi.yaml` 补齐核销 `KI-53`，并统一刷新全仓活跃与历史归档文档口径。
+- 2026-12-24 实跑自动回归（`master@fbd8222`）：
+  - 根目录：`npm test` **41/41**、`npm run test:demo-stack` **8/8**、`npm run test:prepare-demo` **7/7**、`node --test scripts/frontend-perf.test.mjs` **6/6**、`node --test scripts/test-handover-qbft-timeout.mjs` **2/2**。
+  - 前端构建：`npm run build`（208 模块、0 告警）与 `npm run build:verifier`（153 模块）通过。
+  - 后端（`backend/`）：`go vet ./...` 通过；`go test -count=1 ./...` 覆盖 9 个测试包，**114 run / 113 pass / 1 skip**；5 项 Go 性能基准通过。
+  - 详录见 [05-测试计划与报告 第 15 节](../05-测试计划与报告.md)，未修复问题继续追踪于 [docs/known-issues.md](../known-issues.md)（含 `.run/Handover 3 - Backend.run.xml` 模块名 `KI-54` 等）。
